@@ -10,8 +10,10 @@ It does **not** infer topology or placement.  Instead it:
 2. probes the live target symbols and checks every configured pin offset;
 3. solves source horizontal/vertical coordinate equalities exactly;
 4. preserves source diagonal segments directly;
-5. creates named connectivity and visible wires in Virtuoso;
-6. builds a temporary cell and runs two `schCheck` + readback passes;
+5. creates visible wires in Virtuoso and labels separate wire groups that
+   belong to the same Net and have no pin naming that group;
+6. builds a temporary cell and runs two `schCheck` and readback passes,
+   comparing Cell Pins and device terminals together;
 7. installs the verified cell transactionally, with backup/rollback when
    replacing an existing target; and
 8. optionally opens each exact editor window, fits it, and saves a PNG.
