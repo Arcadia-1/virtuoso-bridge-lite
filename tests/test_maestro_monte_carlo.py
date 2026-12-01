@@ -25,8 +25,13 @@ from virtuoso_bridge.virtuoso.maestro.monte_carlo import (
 from virtuoso_bridge.virtuoso.maestro.reader.state import MaestroSessionState
 
 
-def _result(output: str = "t", *, ok: bool = True, errors=()):
-    return SimpleNamespace(ok=ok, output=output, errors=list(errors))
+def _result(output: str = "t", *, ok: bool = True, errors=(), metadata=None):
+    return SimpleNamespace(
+        ok=ok,
+        output=output,
+        errors=list(errors),
+        metadata={} if metadata is None else dict(metadata),
+    )
 
 
 def _payload(*rows: str, mode: str = MC_RUN_MODE, status: str = "ok") -> str:
@@ -466,3 +471,111 @@ def test_export_uses_explicit_history_filters_and_output_path() -> None:
     assert '?outputPath "/tmp/mc csv/"' in skill
     assert "?outputName" not in skill
     assert kwargs == {"timeout": 30}
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"outcome": "unknown"},
+        {"request_handle": {"request_id": "mc-req-1"}},
+    ],
+)
+def test_configure_treats_recoverable_unknown_metadata_as_unknown(monkeypatch, metadata) -> None:
+    requested = MonteCarloConfig(points=200)
+    reads = iter((MonteCarloConfig(), requested))
+    modes = iter((MC_RUN_MODE, MC_RUN_MODE))
+    monkeypatch.setattr(mc, "get_monte_carlo_config", lambda *args, **kwargs: next(reads))
+    monkeypatch.setattr(mc, "list_session_states", lambda *args, **kwargs: [_editing_state()])
+    monkeypatch.setattr(mc, "_get_run_mode", lambda *args, **kwargs: next(modes))
+    client = _Client(_result(ok=False, errors=["channel interrupted"], metadata=metadata))
+
+    with pytest.raises(MaestroMonteCarloOutcomeUnknown, match="persistence is unknown"):
+        configure_monte_carlo(client, requested, session="fnxSession4")
+    assert len(client.calls) == 1
+
+
+def test_run_treats_recovery_error_with_unknown_metadata_as_unknown(monkeypatch) -> None:
+    from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
+    from virtuoso_bridge.virtuoso.requests import RequestHandle, RequestRecoveryError
+
+    monkeypatch.setattr(mc, "_get_run_mode", lambda *args, **kwargs: MC_RUN_MODE)
+    res = VirtuosoResult(
+        status=ExecutionStatus.ERROR,
+        errors=["daemon reply lost"],
+        metadata={
+            "outcome": "unknown",
+            "request_handle": RequestHandle(
+                request_id="a" * 32,
+                daemon_instance="b" * 32,
+                virtuoso_pid=42,
+            ).model_dump(),
+        },
+    )
+    err = RequestRecoveryError(res)
+    monkeypatch.setattr(mc, "run_and_wait", lambda *a, **kw: (_ for _ in ()).throw(err))
+
+    with pytest.raises(MaestroMonteCarloOutcomeUnknown) as caught:
+        run_monte_carlo_and_wait(SimpleNamespace(), session="s", timeout=30)
+    assert caught.value.__cause__ is err
+
+
+def test_get_config_ignores_dormant_dutsummary_in_global_mode() -> None:
+    config = get_monte_carlo_config(_Client(_result(_base_payload(
+        mcmethod="global",
+        dutsummary="T%/I0%lib/cell/schematic%Master#",
+        ignoreflag="1",
+    ))), "s")
+
+    assert config is not None
+    assert config.variation == "global"
+    assert config.module_filter is None
+
+
+def test_get_config_treats_blank_montecarloseed_as_none() -> None:
+    config = get_monte_carlo_config(_Client(_result(_base_payload(
+        montecarloseed="",
+    ))), "s")
+
+    assert config is not None
+    assert config.seed is None
+    assert mc._run_option_values(config)["montecarloseed"] == ""
+
+
+def test_configure_unknown_with_save_and_mismatch_does_not_claim_visible(monkeypatch) -> None:
+    before = MonteCarloConfig(points=100)
+    requested = MonteCarloConfig(points=200)
+    reads = iter((before, before))
+    modes = iter((MC_RUN_MODE, MC_RUN_MODE))
+    monkeypatch.setattr(mc, "get_monte_carlo_config", lambda *args, **kwargs: next(reads))
+    monkeypatch.setattr(mc, "list_session_states", lambda *args, **kwargs: [_editing_state()])
+    monkeypatch.setattr(mc, "_get_run_mode", lambda *args, **kwargs: next(modes))
+    client = _Client(_result(ok=False, errors=["Socket timeout after 30s"]))
+
+    with pytest.raises(MaestroMonteCarloOutcomeUnknown) as caught:
+        configure_monte_carlo(client, requested, session="fnxSession4", save=True)
+    message = str(caught.value)
+    assert "does not match the request" in message
+    assert "visible in the live session" not in message
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"outcome": "not_started", "request_sent": False, "request_handle": {"id": "req-1"}},
+        {"outcome": "not_started", "request_handle": {"id": "req-1"}},
+        {"request_sent": False, "request_handle": {"id": "req-1"}},
+    ],
+)
+def test_transport_outcome_unknown_returns_false_for_not_started(monkeypatch, metadata) -> None:
+    res = _result(ok=False, errors=["Shared CIW request not sent: blocked"], metadata=metadata)
+    assert mc._transport_outcome_unknown(res) is False
+
+    requested = MonteCarloConfig(points=200)
+    monkeypatch.setattr(mc, "get_monte_carlo_config", lambda *args, **kwargs: MonteCarloConfig())
+    monkeypatch.setattr(mc, "list_session_states", lambda *args, **kwargs: [_editing_state()])
+    monkeypatch.setattr(mc, "_get_run_mode", lambda *args, **kwargs: MC_RUN_MODE)
+    client = _Client(res)
+
+    with pytest.raises(MaestroMonteCarloError) as caught:
+        configure_monte_carlo(client, requested, session="fnxSession4")
+    assert not isinstance(caught.value, MaestroMonteCarloOutcomeUnknown)

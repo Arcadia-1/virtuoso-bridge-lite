@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import functools
 import hashlib
 import logging
@@ -264,7 +265,7 @@ def build_text_upload_plan(remote_path: str, payload: bytes) -> TextUploadPlan:
     """Build a same-directory staged text upload."""
     normalized_remote = remote_path.replace("\\", "/")
     remote_basename = posixpath.basename(normalized_remote)
-    if not remote_basename:
+    if remote_basename in ("", ".", ".."):
         raise ValueError(f"Invalid remote file path: {remote_path}")
     remote_dir = posixpath.dirname(normalized_remote) or "."
     work_path = posixpath.join(remote_dir, f".vbtmp-{uuid.uuid4().hex}")
@@ -298,14 +299,20 @@ def build_tar_upload_plans(
     grouped: dict[tuple[str, Path], list[tuple[Path, str]]] = {}
     remote_targets: set[str] = set()
     for local_path, remote_path in files:
-        normalized_remote = remote_path.replace("\\", "/")
+        normalized_remote = remote_path.replace("\\", "/").rstrip("/")
+        remote_basename = posixpath.basename(normalized_remote)
+        if remote_basename in ("", ".", ".."):
+            raise ValueError(f"Invalid remote upload path: {remote_path}")
         if normalized_remote in remote_targets:
             raise ValueError(f"Duplicate remote upload target: {remote_path}")
         remote_targets.add(normalized_remote)
         remote_dir = posixpath.dirname(normalized_remote) or "."
-        local_parent = local_path.absolute().parent
+        local_abs = Path(os.path.abspath(local_path))
+        if local_abs.name in ("", ".", ".."):
+            raise ValueError(f"Invalid local upload path: {local_path}")
+        local_parent = local_abs.parent
         grouped.setdefault((remote_dir, local_parent), []).append(
-            (local_path, normalized_remote)
+            (local_abs, normalized_remote)
         )
 
     plans: list[TarUploadPlan] = []
@@ -355,6 +362,14 @@ def build_tar_upload_plans(
     return tuple(plans)
 
 
+def _normalize_local_download_path(local_path: Path) -> Path:
+    if local_path.name in ("", ".", ".."):
+        local_path = Path(os.path.abspath(local_path))
+    if local_path.name in ("", ".", ".."):
+        raise ValueError(f"Invalid local download path: {local_path}")
+    return local_path
+
+
 def build_tar_download_plan(
     tar_command: str,
     remote_path: str,
@@ -363,9 +378,10 @@ def build_tar_download_plan(
     """Build a recursive download that extracts beside the final target."""
     normalized_remote = remote_path.replace("\\", "/").rstrip("/")
     remote_basename = posixpath.basename(normalized_remote)
-    if not remote_basename:
+    if remote_basename in ("", ".", ".."):
         raise ValueError(f"Invalid remote directory path: {remote_path}")
 
+    local_path = _normalize_local_download_path(local_path)
     quoted_remote = shlex.quote(normalized_remote)
     inner_command = (
         f"p={quoted_remote}; "
@@ -397,6 +413,7 @@ def build_file_download_plan(
     local_path: Path,
 ) -> FileDownloadPlan:
     """Build a single-file download staged beside its final target."""
+    local_path = _normalize_local_download_path(local_path)
     stage_path = local_path.parent / f".vbtmp-{uuid.uuid4().hex}"
     return FileDownloadPlan(
         remote_path=remote_path,
@@ -417,6 +434,17 @@ def install_staged_item(
     local_path: Path,
 ) -> None:
     """Atomically install one staged item, then retire the previous target."""
+    if (
+        local_path.is_dir()
+        and not local_path.is_symlink()
+        and not (staged_item.is_dir() and not staged_item.is_symlink())
+    ):
+        discard_stage(stage_path)
+        raise IsADirectoryError(
+            errno.EISDIR,
+            f"Refusing to overwrite existing directory with a file: {local_path}",
+            str(local_path),
+        )
     backup_path: Path | None = None
     try:
         if local_path.exists() or local_path.is_symlink():

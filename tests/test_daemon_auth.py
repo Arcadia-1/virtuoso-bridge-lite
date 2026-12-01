@@ -264,6 +264,20 @@ def test_verify_rejects_non_hex_prefix() -> None:
         daemon_auth.verify_response(STX + "zz" * 32 + "body", TOKEN, "12" * 16)
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"\x02" + b"\xff" * 64 + b"ok",
+        b"\x02" + b"a" * 63 + b"\xff" + b"ok",
+        b"\x15" + b"ab" * 31 + b"\xff\xfe" + b"err",
+    ],
+)
+def test_split_signed_and_verify_reject_non_ascii_bytes_as_auth_error(raw: bytes) -> None:
+    assert daemon_auth.split_signed(raw) is None
+    with pytest.raises(daemon_auth.DaemonAuthError, match="did not authenticate"):
+        daemon_auth.verify_response_bytes(raw, TOKEN, "12" * 16)
+
+
 # ---------------------------------------------------------------------------
 # Token storage: atomic 0600 file under a 0700 directory
 # ---------------------------------------------------------------------------
@@ -711,6 +725,73 @@ def test_skill_exec_execute_optin_against_auth_off_daemon(
     assert authoff_daemon.executed == ["1+1"]
 
 
+def test_skill_exec_verifies_hmac_on_authenticated_nak_and_rejects_spoofed_nak(
+    monkeypatch,
+) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "skill_exec", Path(__file__).resolve().parents[1] / "tools" / "skill_exec.py"
+    )
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    caps = {"proto": 1, "auth": "on", "virtuoso_pid": 4242}
+
+    # 1. Valid signed NAK (e.g. SKILL error) is verified and returned without the 64-char HMAC.
+    def signed_nak(payload, host, port, timeout):
+        body = b"*Error* eval: unbound variable - foo"
+        mac = daemon_auth.response_mac(
+            TOKEN, nonce=payload["nonce"], marker=b"\x15", body=body
+        ).encode("ascii")
+        return b"\x15" + mac + body, None
+
+    monkeypatch.setattr(tool, "_exchange", signed_nak)
+    result, error = tool.execute("foo", port=9, timeout=5, token=TOKEN, caps=caps)
+    assert result is None
+    assert error == "*Error* eval: unbound variable - foo"
+
+    # 2. Unsigned non-AuthError NAK (spoofed listener) is rejected.
+    monkeypatch.setattr(
+        tool, "_exchange", lambda payload, host, port, timeout: (b"\x15*Error* spoofed", None)
+    )
+    result, error = tool.execute("foo", port=9, timeout=5, token=TOKEN, caps=caps)
+    assert result is None
+    assert "did not authenticate" in error
+
+    # 3. Signed NAK with wrong token / tampered MAC is rejected.
+    def wrong_token_nak(payload, host, port, timeout):
+        body = b"*Error* eval: tampered"
+        mac = daemon_auth.response_mac(
+            WRONG_TOKEN, nonce=payload["nonce"], marker=b"\x15", body=body
+        ).encode("ascii")
+        return b"\x15" + mac + body, None
+
+    monkeypatch.setattr(tool, "_exchange", wrong_token_nak)
+    result, error = tool.execute("foo", port=9, timeout=5, token=TOKEN, caps=caps)
+    assert result is None
+    assert "failed token authentication" in error
+
+    # 4. Unsigned AuthError NAK is accepted as an authentication refusal.
+    monkeypatch.setattr(
+        tool,
+        "_exchange",
+        lambda payload, host, port, timeout: (b"\x15AuthError: bridge token mismatch", None),
+    )
+    result, error = tool.execute("foo", port=9, timeout=5, token=TOKEN, caps=caps)
+    assert result is None
+    assert error == "AuthError: bridge token mismatch"
+
+    # 5. Unauthenticated (--no-token) NAK still returns the error body.
+    monkeypatch.setattr(
+        tool,
+        "_exchange",
+        lambda payload, host, port, timeout: (b"\x15*Error* unauthed", None),
+    )
+    result, error = tool.execute(
+        "foo", port=9, timeout=5, token=None, caps={"proto": 1, "auth": "off"}
+    )
+    assert result is None
+    assert error == "*Error* unauthed"
+
+
 # ---------------------------------------------------------------------------
 # Real daemon script (macOS/Linux only: POSIX fcntl + signals)
 # ---------------------------------------------------------------------------
@@ -1007,6 +1088,218 @@ class TestRealDaemon:
             caps = json.loads(_raw_exchange(port, {"proto": 1, "op": "hello"})[1:])
             assert caps["auth"] == "off"
         finally:
+            proc.terminate()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate(timeout=5)
+
+    def test_connection_limit_signed_busy_triggers_retry_under_token_auth(
+        self, tmp_path
+    ) -> None:
+        """Hitting _MAX_CONNECTIONS under token auth returns a signed BusyError
+        that retries cleanly (both on handshake and execute) instead of raising
+        a false DaemonAuthError, while unauthorized peers get AuthError."""
+        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        token_path = tmp_path / "bridge_token"
+        port = _free_port()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RB_")}
+        env["RB_TOKEN_PATH"] = str(token_path)
+        proc = subprocess.Popen(
+            [sys.executable, str(daemon_src), "127.0.0.1", str(port)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env=env,
+        )
+        holders: list[socket.socket] = []
+
+        # Responder feeding synthetic Virtuoso STX replies on stdin.
+        stop_responder = threading.Event()
+
+        def responder() -> None:
+            while not stop_responder.is_set():
+                line = proc.stdout.readline()
+                if not line:
+                    return
+                try:
+                    proc.stdin.write(b'\x02"2"\x1e')
+                    proc.stdin.flush()
+                except OSError:
+                    return
+
+        responder_thread = threading.Thread(target=responder, daemon=True)
+        responder_thread.start()
+
+        try:
+            _wait_for_listener(proc, port)
+            token = daemon_auth.read_local_token(token_path)
+            assert token
+
+            def signed_hello(nonce: str) -> str:
+                return _raw_exchange(
+                    port,
+                    {
+                        "proto": 1,
+                        "op": "hello",
+                        "nonce": nonce,
+                        "mac": daemon_auth.hello_mac(token, nonce=nonce),
+                    },
+                )
+
+            # Confirm the daemon has passed banner/pipe-monitor setup and is actively accepting.
+            ready_nonce = "77" * 16
+            ready_reply = signed_hello(ready_nonce)
+            ready_caps = json.loads(daemon_auth.verify_response(ready_reply, token, ready_nonce)[1:])
+            assert ready_caps["auth"] == "on"
+
+            def wait_for_saturation(prefix: str) -> str:
+                deadline = time.monotonic() + 2.0
+                attempt = 0
+                last_reply = ""
+                while time.monotonic() < deadline:
+                    attempt += 1
+                    probe_nonce = f"{prefix}{attempt:030x}"
+                    last_reply = signed_hello(probe_nonce)
+                    if last_reply.startswith(NAK):
+                        verified = daemon_auth.verify_response(last_reply, token, probe_nonce)
+                        if verified == NAK + "BusyError: daemon connection limit reached":
+                            return verified
+                    time.sleep(0.02)
+                pytest.fail(f"daemon slots did not saturate in time; last reply={last_reply!r}")
+
+            # Occupy all 8 daemon worker slots with idle open connections and verify saturation.
+            for _ in range(8):
+                s = socket.create_connection(("127.0.0.1", port), timeout=5)
+                holders.append(s)
+            verified_busy = wait_for_saturation("88")
+            assert verified_busy == NAK + "BusyError: daemon connection limit reached"
+
+            # 1) Unauthorized peer hitting connection limit gets AuthError, not signed BusyError.
+            bad_nonce = "99" * 16
+            unauth_reply = _raw_exchange(
+                port,
+                {
+                    "proto": 1,
+                    "op": "hello",
+                    "nonce": bad_nonce,
+                    "mac": daemon_auth.hello_mac(WRONG_TOKEN, nonce=bad_nonce),
+                },
+            )
+            assert unauth_reply.startswith(NAK) and "AuthError" in unauth_reply
+
+            # 2) VirtuosoClient hitting connection limit on handshake retries and succeeds
+            #    as soon as a slot is freed (never false DaemonAuthError).
+            def release_one_soon() -> None:
+                time.sleep(0.2)
+                if holders:
+                    holders.pop().close()
+
+            releaser = threading.Thread(target=release_one_soon, daemon=True)
+            releaser.start()
+            client = VirtuosoClient(host="127.0.0.1", port=port, daemon_token=token)
+            res = client.execute_skill("1+1", timeout=5)
+            releaser.join(timeout=2)
+            assert res.status is ExecutionStatus.SUCCESS, res.errors
+            assert res.output == '"2"'
+            assert res.metadata.get("busy_retries", 0) >= 1
+
+            # 3) Re-fill the 8th slot and verify saturation; now handshake is cached so
+            #    execute_skill itself hits connection limit, verifies signed BusyError,
+            #    retries, and succeeds.
+            holders.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+            wait_for_saturation("aa")
+            releaser2 = threading.Thread(target=release_one_soon, daemon=True)
+            releaser2.start()
+            res2 = client.execute_skill("1+1", timeout=5)
+            releaser2.join(timeout=2)
+            assert res2.status is ExecutionStatus.SUCCESS, res2.errors
+            assert res2.output == '"2"'
+            assert res2.metadata.get("busy_retries", 0) >= 1
+        finally:
+            stop_responder.set()
+            for s in holders:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+            proc.terminate()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate(timeout=5)
+
+    def test_connection_limit_retry_under_explicit_auth_off(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        blocker = tmp_path / "blocker"
+        blocker.write_text("not a dir")
+        port = _free_port()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RB_")}
+        env["RB_TOKEN_PATH"] = str(blocker / "sub" / "token")
+        env[daemon_auth.DAEMON_UNAUTH_OPTIN_ENV] = "1"
+        monkeypatch.setenv(daemon_auth.UNAUTH_OPTIN_ENV, "1")
+        proc = subprocess.Popen(
+            [sys.executable, str(daemon_src), "127.0.0.1", str(port)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env=env,
+        )
+        holders: list[socket.socket] = []
+        stop_responder = threading.Event()
+
+        def responder() -> None:
+            while not stop_responder.is_set():
+                line = proc.stdout.readline()
+                if not line:
+                    return
+                try:
+                    proc.stdin.write(b'\x02"2"\x1e')
+                    proc.stdin.flush()
+                except OSError:
+                    return
+
+        threading.Thread(target=responder, daemon=True).start()
+        try:
+            _wait_for_listener(proc, port)
+            # Confirm the daemon is actively running its accept loop before saturating slots.
+            ready_reply = _raw_exchange(port, {"proto": 1, "op": "hello"})
+            assert ready_reply.startswith(STX)
+            assert json.loads(ready_reply[1:])["auth"] == "off"
+
+            for _ in range(8):
+                holders.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+
+            sat_deadline = time.monotonic() + 2.0
+            saturated = False
+            while time.monotonic() < sat_deadline:
+                probe = _raw_exchange(port, {"proto": 1, "op": "hello"})
+                if probe == NAK + "BusyError: daemon connection limit reached":
+                    saturated = True
+                    break
+                time.sleep(0.02)
+            assert saturated, "auth-off daemon slots did not saturate in time"
+
+            def release_one_soon() -> None:
+                time.sleep(0.2)
+                if holders:
+                    holders.pop().close()
+
+            releaser = threading.Thread(target=release_one_soon, daemon=True)
+            releaser.start()
+            client = VirtuosoClient(host="127.0.0.1", port=port, daemon_token=None)
+            res = client.execute_skill("1+1", timeout=5)
+            releaser.join(timeout=2)
+            assert res.status is ExecutionStatus.SUCCESS, res.errors
+            assert res.output == '"2"'
+            assert res.metadata.get("busy_retries", 0) >= 1
+        finally:
+            stop_responder.set()
+            for s in holders:
+                try:
+                    s.close()
+                except OSError:
+                    pass
             proc.terminate()
             try:
                 proc.communicate(timeout=5)
@@ -1403,3 +1696,96 @@ def test_real_daemon_nonblocking_wait_obeys_timeout(tmp_path, monkeypatch, prefi
 
     monkeypatch.setattr(sys.stdin.buffer, "read", read)
     assert module.read_until_delimiter() == b"\x15TimeoutError"
+
+
+@pytest.mark.parametrize(
+    "transient_errno,expects_sleep",
+    [
+        (errno.EINTR, False),
+        (errno.ECONNABORTED, False),
+        (errno.ECONNRESET, False),
+        (errno.EAGAIN, False),
+        (errno.EMFILE, True),
+        (errno.ENFILE, True),
+    ],
+)
+def test_py3_daemon_accept_survives_transient_errors_and_stops_on_fatal(
+    tmp_path, monkeypatch, transient_errno, expects_sleep
+) -> None:
+    module = _import_py3_daemon(monkeypatch, tmp_path)
+    sleeps: list[float] = []
+    monkeypatch.setattr(module.time, "sleep", sleeps.append)
+
+    class _FakeServerSock:
+        def __init__(self, exc):
+            self._exc = exc
+
+        def accept(self):
+            raise self._exc
+
+    assert module._accept_next(_FakeServerSock(OSError(transient_errno, "transient"))) is None
+    if expects_sleep:
+        assert sleeps == [0.05]
+    else:
+        assert sleeps == []
+
+    # Fatal listener error stops the accept loop cleanly.
+    assert module._accept_next(_FakeServerSock(OSError(errno.EBADF, "bad fd"))) is module._ACCEPT_STOP
+
+
+def test_py3_daemon_overflow_never_sends_unsigned_busy_when_token_auth_active(
+    tmp_path, monkeypatch
+) -> None:
+    module = _import_py3_daemon(monkeypatch, tmp_path)
+    assert module._LISTEN_BACKLOG == 64
+    assert module._MAX_BUSY_REJECTORS == 32
+    assert module._BUSY_REJECT_TIMEOUT == 0.5
+    assert module.BRIDGE_TOKEN
+
+    class _FakeConn:
+        def __init__(self, *, timeout_on_recv: bool = False) -> None:
+            self._timeout_on_recv = timeout_on_recv
+            self.sent: list[bytes] = []
+            self.closed = False
+
+        def settimeout(self, _value) -> None:
+            pass
+
+        def recv(self, _n):
+            if self._timeout_on_recv:
+                raise socket.timeout("timed out")
+            return b""
+
+        def sendall(self, data: bytes) -> None:
+            self.sent.append(data)
+
+        def shutdown(self, _how) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    # 1) When reject_slots is exhausted under token auth, close without unsigned BusyError.
+    exhausted = threading.BoundedSemaphore(1)
+    assert exhausted.acquire(False)
+    conn_overflow = _FakeConn()
+    module._dispatch_overflow_connection(conn_overflow, exhausted)
+    assert conn_overflow.sent == []
+    assert conn_overflow.closed is True
+
+    # 2) When _recv_request times out inside _reject_connection_limit under token auth,
+    #    close cleanly without emitting an unsigned BusyError.
+    sem = threading.BoundedSemaphore(1)
+    assert sem.acquire(False)
+    conn_slow = _FakeConn(timeout_on_recv=True)
+    module._reject_connection_limit(conn_slow, sem)
+    assert conn_slow.sent == []
+    assert conn_slow.closed is True
+    assert sem.acquire(False)  # released
+
+    # 3) Under explicit auth-off (BRIDGE_TOKEN is None), unsigned BusyError is still sent.
+    monkeypatch.setattr(module, "BRIDGE_TOKEN", None)
+    conn_unauth = _FakeConn()
+    module._dispatch_overflow_connection(conn_unauth, exhausted)
+    assert conn_unauth.sent == [module._BUSY_LIMIT_REPLY]
+    assert conn_unauth.closed is True

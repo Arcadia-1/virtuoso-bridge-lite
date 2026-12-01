@@ -237,11 +237,12 @@ def _safe_roots() -> list[Path]:
 
 def _safe_path(p: str, must_exist: bool = True) -> Path:
     """Resolve user path. Reject anything outside _safe_roots()."""
-    q = (Path(p).expanduser() if Path(p).is_absolute() else (Path.cwd() / p)).resolve()
-    if must_exist and not q.exists():
-        raise ValueError("file not found: %s" % p)
+    raw = Path(p).expanduser()
+    q = (raw if raw.is_absolute() else (Path.cwd() / raw)).resolve()
     if not any(q == r or r in q.parents for r in _safe_roots()):
         raise ValueError("path outside allowed roots: %s" % p)
+    if must_exist and not q.exists():
+        raise ValueError("file not found: %s" % p)
     return q
 
 
@@ -427,13 +428,13 @@ def _tool_defs() -> list[dict]:
          {"type": "object", "properties": {
              "netlists": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 32},
              "max_workers": {"type": "integer", "minimum": 1, "maximum": 16, "default": 4},
-             "mode": {"type": "string", "enum": ["spectre", "aps", "ax", "mx", "cx", "lx"], "default": "ax"}},
+             "mode": {"type": "string", "enum": ["spectre", "aps", "ax", "mx", "cx", "lx"], "default": "spectre"}},
           "required": ["netlists"], "additionalProperties": False},
          {"destructiveHint": False, "idempotentHint": False, "openWorldHint": True}),
-        ("simulate", "Run one .scs netlist. Defaults: ax mode, 3600 s timeout. Long job.",
+        ("simulate", "Run one .scs netlist. Defaults: spectre mode, 3600 s timeout. Long job.",
          {"type": "object", "properties": {
              "netlist": {"type": "string", "minLength": 1, "maxLength": 500},
-             "mode": {"type": "string", "enum": ["spectre", "aps", "ax", "mx", "cx", "lx"], "default": "ax"},
+             "mode": {"type": "string", "enum": ["spectre", "aps", "ax", "mx", "cx", "lx"], "default": "spectre"},
              "timeout": {"type": "integer", "minimum": 60, "maximum": 7200, "default": 3600}},
           "required": ["netlist"], "additionalProperties": False},
          {"destructiveHint": False, "idempotentHint": False, "openWorldHint": True}),
@@ -453,6 +454,15 @@ _CLIENT: dict = {"obj": None, "at": 0.0}
 _CLIENT_LOCK = threading.Lock()
 
 
+def _close_quietly(client) -> None:
+    close = getattr(client, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
+
+
 def _client():
     now = time.monotonic()
     with _CLIENT_LOCK:
@@ -462,6 +472,41 @@ def _client():
         _CLIENT["obj"] = obj = _AdapterClient.from_env()
         _CLIENT["at"] = now
         return obj
+
+
+def _running_daemon_install_root(profile: str | None) -> str | None:
+    """Install root reported by an already running bridge daemon, or None."""
+    from virtuoso_bridge.transport.tunnel import SSHClient
+    from virtuoso_bridge.virtuoso.basic.bridge import _INSTALL_ROOT_QUERY_TIMEOUT
+
+    client = None
+    try:
+        if not SSHClient.is_running(profile):
+            return None
+        client = _AdapterClient.from_env(
+            profile=profile,
+            timeout=int(_INSTALL_ROOT_QUERY_TIMEOUT),
+            log_to_ciw=False,
+        )
+        return client._query_install_root()
+    except Exception:
+        return None
+    finally:
+        if client is not None:
+            _close_quietly(client)
+
+
+def _docs_client():
+    """Non-CIW client for doc lookups; never poisons _CLIENT or probes CIW owner."""
+    from virtuoso_bridge.profile import resolve_profile
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    profile = resolve_profile(None)
+    ssh = SSHClient.from_env(keep_remote_files=True, profile=profile)
+    client = _AdapterClient(host="127.0.0.1", port=ssh.port, tunnel=ssh, log_to_ciw=False)
+    # Consulted only when SSH discovery finds no documentation.
+    client._install_root_probe = lambda: _running_daemon_install_root(profile)
+    return client
 
 
 def _eval_skill(expr: str, timeout: int):
@@ -555,6 +600,15 @@ def _impl_bridge_start(a: dict) -> dict:
     output = ((result.stdout or "") + (result.stderr or "")).strip()
     if result.returncode:
         return _tool_error("Bridge setup failed: " + output)
+    with _CLIENT_LOCK:
+        obj = _CLIENT["obj"]
+        if obj is not None and (
+            getattr(obj, "_daemon_token", None) is None
+            or getattr(obj, "_daemon_caps", None) is None
+        ):
+            _CLIENT["obj"] = None
+            _CLIENT["at"] = 0.0
+            _close_quietly(obj)
     return _text_result(output, {"setup_complete": True, "output": output,
         "guidance": "If setup printed a load() line, load it in the selected idle CIW. "
                     "Setup success alone does not confirm live SKILL readiness."})
@@ -682,6 +736,7 @@ def _impl_schematic_check_save(a: dict) -> dict:
 
 
 def _impl_maestro_read(a: dict) -> dict:
+    from virtuoso_bridge.virtuoso.maestro.reader import NoResults
     if not a.get("session") or not a.get("history") or "test" in a:
         raise ValueError("test_results requires an explicit session and history, not a test name")
     if a.get("compact", False):
@@ -709,10 +764,20 @@ def _impl_maestro_read(a: dict) -> dict:
             summary = "No Maestro results: " + payload["no_results_reason"]
         return _text_result(summary, payload)
     data = _client().maestro.read_results(a["session"], history=a["history"])
+    if isinstance(data, NoResults):
+        reason = data.reason or "no Maestro results available"
+        response = _tool_error(reason)
+        response["structuredContent"] = {
+            "session": a["session"],
+            "history": a["history"],
+            "reason": reason,
+        }
+        return response
     return _text_result(json.dumps(data, default=str, indent=2)[:TEXT_LIMIT], data)
 
 
 def _impl_maestro_run(a: dict) -> dict:
+    from virtuoso_bridge.virtuoso.maestro.reader import NoResults
     if not a.get("session") or "test" in a:
         raise ValueError("run_test requires a session and runs its enabled tests; test-name arguments are unsupported")
     c = _client()
@@ -732,6 +797,16 @@ def _impl_maestro_run(a: dict) -> dict:
         response.setdefault("structuredContent", {}).update(
             session=session, history=history, completion_status=status)
         return response
+    if isinstance(data, NoResults):
+        reason = data.reason or "no Maestro results available"
+        response = _tool_error(reason)
+        response["structuredContent"] = {
+            "session": session,
+            "history": history,
+            "status": status,
+            "reason": reason,
+        }
+        return response
     return _text_result(json.dumps(data, default=str),
                         {"session": session, "history": history, "status": status,
                          "results": data})
@@ -748,10 +823,12 @@ def _impl_spectre_run(a: dict) -> dict:
     p = _safe_path(a["netlist"])
     if p.suffix not in (".scs", ".sp", ".spi", ".net"):
         return _tool_error("netlist must end with .scs/.sp/.spi/.net")
-    sim = _spectre_sim(a.get("mode", "ax"), int(a.get("timeout", TIMEOUT_SPECTRE)))
+    mode = a.get("mode") or "spectre"
+    timeout = int(a.get("timeout") if a.get("timeout") is not None else TIMEOUT_SPECTRE)
+    sim = _spectre_sim(mode, timeout)
     res = sim.run_simulation(str(p), {})
     if not res.ok:
-        details = {"ok": False, "netlist": str(p), "mode": a.get("mode", "ax"),
+        details = {"ok": False, "netlist": str(p), "mode": mode,
                    "status": str(getattr(res.status, "value", res.status)),
                    "errors": res.errors, "warnings": res.warnings,
                    "tool_version": res.tool_version, "metadata": res.metadata}
@@ -764,7 +841,7 @@ def _impl_spectre_run(a: dict) -> dict:
     meta = res.metadata or {}
     data = res.data or {}
     summary = {"ok": True, "signals": len(data), "netlist": str(p),
-               "mode": a.get("mode", "ax"), "output_dir": meta.get("output_dir"),
+               "mode": mode, "output_dir": meta.get("output_dir"),
                "signal_lengths": {k: (len(v) if isinstance(v, list) else 1)
                                   for k, v in list(data.items())[:40]}}
     content: list = []
@@ -799,9 +876,11 @@ def _impl_spectre_run(a: dict) -> dict:
 
 def _impl_spectre_parallel(a: dict) -> dict:
     nets = [_safe_path(n) for n in a["netlists"]]
-    sim = _spectre_sim(a.get("mode", "ax"), TIMEOUT_SPECTRE)
+    mode = a.get("mode") or "spectre"
+    max_workers = int(a.get("max_workers") if a.get("max_workers") is not None else 4)
+    sim = _spectre_sim(mode, TIMEOUT_SPECTRE)
     out = sim.run_parallel([(str(n), {}) for n in nets],
-                           max_workers=int(a.get("max_workers", 4)))
+                           max_workers=max_workers)
     ok = sum(1 for r in out if r.ok)
     rows = []
     content: list = [{"type": "text", "text":
@@ -822,7 +901,7 @@ def _impl_spectre_parallel(a: dict) -> dict:
                         "Showing four waveform previews; inspect remaining runs by output_dir."})
     response = _base_result({"content": content,
                              "structuredContent": {"ok": ok, "total": len(out),
-                                "mode": a.get("mode", "ax"), "runs": rows}},
+                                "mode": mode, "runs": rows}},
                             cache_public=False)
     if ok != len(out):
         response["isError"] = True
@@ -1302,13 +1381,23 @@ def _editor_shot() -> bytes | None:
 
 
 def _impl_psf_read(a: dict) -> dict:
+    import math
     p = _safe_path(a["path"], must_exist=True)
     wants = a.get("signals") or []
     from virtuoso_bridge.spectre.parsers import (
         parse_spectre_psf_ascii, parse_psf_ascii_directory)
-    data = (parse_spectre_psf_ascii(p).data if p.is_file()
-            else parse_psf_ascii_directory(p))
-    data = data or {}
+    if p.is_file():
+        parsed = parse_spectre_psf_ascii(p)
+        ok = getattr(parsed, "ok", bool(parsed.data))
+        if not ok:
+            errors = list(getattr(parsed, "errors", None) or [])
+            reason = "; ".join(errors) if errors else "no PSF ASCII data parsed (file may be binary PSF or corrupt)"
+            return _tool_error("failed to parse PSF file %s: %s" % (p, reason))
+        data = parsed.data or {}
+    else:
+        data = parse_psf_ascii_directory(p) or {}
+        if not data:
+            return _tool_error("no PSF ASCII data parsed from directory: %s" % p)
     keys = sorted(data.keys())
     if wants:
         missing = [s for s in wants if s not in data]
@@ -1321,11 +1410,10 @@ def _impl_psf_read(a: dict) -> dict:
     summary = {}
     for k, v in pick.items():
         if isinstance(v, list):
-            import math
             count = 0
             minimum = maximum = None
             for x in v:
-                if not isinstance(x, (int, float)) or not math.isfinite(x):
+                if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
                     continue
                 count += 1
                 minimum = x if minimum is None else min(minimum, x)
@@ -1333,7 +1421,7 @@ def _impl_psf_read(a: dict) -> dict:
             st = {"n": len(v), "numeric": count,
                   "min": minimum, "max": maximum}
             st["head"] = [x for x in v[:1000]
-                           if isinstance(x, (int, float)) and x == x][:5] or v[:5]
+                           if not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x)][:5] or v[:5]
             summary[k] = st
         else:
             summary[k] = {"scalar": v}
@@ -1343,24 +1431,44 @@ def _impl_psf_read(a: dict) -> dict:
     ats = a.get("at") or []
     if ats:
         import bisect
-        tvec = data.get("time", data.get("TIME", []))
-        rows: list[dict] = []
+        tvec = data.get("time")
+        if tvec is None:
+            tvec = data.get("TIME")
+        if (
+            not isinstance(tvec, list)
+            or not tvec
+            or not all(
+                not isinstance(x, bool)
+                and isinstance(x, (int, float))
+                and math.isfinite(x)
+                for x in tvec
+            )
+        ):
+            return _tool_error("cannot sample 'at': dataset has no finite 'time' vector")
+        if any(b < a for a, b in zip(tvec, tvec[1:])):
+            return _tool_error("cannot sample 'at': 'time' vector is not monotonically non-decreasing")
+        parsed_ats: list[float] = []
         for tt in list(ats)[:200]:
+            if isinstance(tt, bool):
+                return _tool_error("invalid 'at' timestamp: %r (expected finite number)" % (tt,))
             try:
                 f = float(tt)
             except (TypeError, ValueError):
-                continue
-            i = bisect.bisect_left(tvec, f) if tvec else 0
-            if tvec:
-                if i == len(tvec):
-                    i -= 1
-                elif i > 0 and f - tvec[i - 1] <= tvec[i] - f:
-                    i -= 1
-            row = {"t": tvec[i] if tvec else f}
+                return _tool_error("invalid 'at' timestamp: %r (expected finite number)" % (tt,))
+            if not math.isfinite(f):
+                return _tool_error("non-finite 'at' timestamp: %r" % (tt,))
+            parsed_ats.append(f)
+        rows: list[dict] = []
+        for f in parsed_ats:
+            i = bisect.bisect_left(tvec, f)
+            if i == len(tvec):
+                i -= 1
+            elif i > 0 and f - tvec[i - 1] <= tvec[i] - f:
+                i -= 1
+            row = {"t": tvec[i]}
             for k, v in pick.items():
                 if isinstance(v, list) and k.lower() != "time" and i < len(v):
-                    x = v[i]
-                    row[k] = x
+                    row[k] = v[i]
             rows.append(row)
         payload["samples"] = rows
         txt += " samples=%d" % len(rows)
@@ -1405,8 +1513,10 @@ def _impl_netlist_check(a: dict) -> dict:
 
 def _impl_library_list(a: dict) -> dict:
     import re
-    r = _eval_skill("out=list(nil) foreach(l ddGetLibList() out=cons(l->name out)) out",
-                    timeout=TIMEOUT_SKILL)
+    r = _eval_skill(
+        "let((vbOut) foreach(vbLib ddGetLibList() vbOut=cons(vbLib->name vbOut)) vbOut)",
+        timeout=TIMEOUT_SKILL,
+    )
     if not r.ok:
         return _bridge_result(r)
     libs = sorted(set(re.findall(r'"([^"]+)"', str(r.output or ""))))
@@ -1414,31 +1524,60 @@ def _impl_library_list(a: dict) -> dict:
 
 
 def _impl_cell_list(a: dict) -> dict:
-    import re
+    from virtuoso_bridge.virtuoso.ops import escape_skill_string
     lib = a["lib"]
     r = _eval_skill(
-        'lib=ddGetObj("%s") if(lib then out="" '
-        'foreach(c lib~>cells vs="" '
-        'foreach(v c~>views vs=strcat(vs v~>name ",")) '
-        'out=strcat(out c~>name ":" vs ";")) out '
-        'else "error: no lib")' % lib.replace('"', ''),
-        timeout=TIMEOUT_SKILL)
+        'let((vbLib vbOut vbVs) '
+        'vbLib=ddGetObj("%s") '
+        'if(vbLib then vbOut="" '
+        'foreach(vbCell vbLib~>cells vbVs="" '
+        'foreach(vbView vbCell~>views vbVs=strcat(vbVs vbView~>name ",")) '
+        'vbOut=strcat(vbOut vbCell~>name ":" vbVs ";")) vbOut '
+        'else "error: no lib"))' % escape_skill_string(lib),
+        timeout=TIMEOUT_SKILL,
+    )
     if not r.ok:
         return _bridge_result(r)
-    return _text_result(str(r.output)[:TEXT_LIMIT], {"lib": lib, "cells": str(r.output)[:8000]})
+    raw = str(r.output or "")
+    if raw.strip().strip('"') == "error: no lib":
+        return _tool_error("library not found: %s" % lib)
+    truncated = len(raw) > 8000
+    return _text_result(raw, {"lib": lib, "cells": raw[:8000], "truncated": truncated})
 
 
 
 
 
 def _impl_skill_find(a: dict) -> dict:
-    hits = _client().find_skill(a['query'])[:20]
+    c = _docs_client()
+    try:
+        hits = c.find_skill(a['query'])[:20]
+    finally:
+        _close_quietly(c)
     return _text_result(json.dumps(hits, default=str)[:TEXT_LIMIT], {'hits': hits})
 
 
 def _impl_skill_info(a: dict) -> dict:
-    hits = _client().find_skill(a['func'])[:20]
-    return _text_result(json.dumps(hits, default=str)[:TEXT_LIMIT], {'hits': hits})
+    from virtuoso_bridge.virtuoso.skill_finder import SKILLFinderNotFoundError
+    c = _docs_client()
+    try:
+        info = c.get_skill_more_info(a['func'], missing_ok=False)
+    except SKILLFinderNotFoundError as exc:
+        return _tool_error(str(exc))
+    finally:
+        _close_quietly(c)
+    if not info:
+        return _tool_error("no documentation found for SKILL function: %s" % a['func'])
+    payload = {
+        "func_name": info.get("func_name") or a["func"],
+        "file_path": info.get("file_path") or "",
+        "topic": info.get("topic"),
+        "plain_text": info.get("plain_text") or "",
+    }
+    topic_suffix = ("#" + payload["topic"]) if payload["topic"] else ""
+    header = "%s (%s%s)" % (payload["func_name"], payload["file_path"], topic_suffix)
+    text = ("%s\n\n%s" % (header, payload["plain_text"])).strip()
+    return _text_result(text, payload)
 
 
 
@@ -1517,7 +1656,11 @@ IMPL = {
 
 
 def _impl_doc_search(a: dict) -> dict:
-    result = _client().search_docs(a['query'], limit=int(a.get('limit', 10)))
+    c = _docs_client()
+    try:
+        result = c.search_docs(a['query'], limit=int(a.get('limit', 10)))
+    finally:
+        _close_quietly(c)
     return _text_result(json.dumps(result, default=str)[:TEXT_LIMIT], result)
 
 
@@ -1670,9 +1813,13 @@ def _skill_frontmatter(path: Path) -> dict:
 
 def _skill_entry(d: Path) -> dict | None:
     f = d / "SKILL.md"
-    if not f.exists():
+    if not f.is_file():
         return None
-    files = [f] + sorted([p for p in d.rglob("*") if p.is_file() and p.stat().st_size < 2_000_000])[:200]
+    extras = sorted(
+        p for p in d.rglob("*")
+        if p != f and p.is_file() and p.stat().st_size < 2_000_000
+    )[:200]
+    files = [f] + extras
     res = []
     for p in files:
         b = p.read_bytes()
@@ -1682,6 +1829,25 @@ def _skill_entry(d: Path) -> dict | None:
     fm = _skill_frontmatter(f)
     fm.setdefault("name", d.name)
     return {"uri": "skill://%s/SKILL.md" % d.name, "frontmatter": fm, "resources": res}
+
+
+def _skill_get(uri: str) -> dict | None:
+    if not isinstance(uri, str) or not uri.startswith("skill://"):
+        return None
+    rest = uri[len("skill://"):]
+    if not rest or "\\" in rest:
+        return None
+    parts = rest.split("/")
+    name = parts[0]
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return None
+    if any(part == ".." for part in parts[1:]):
+        return None
+    skills_root = SKILLS_DIR.resolve()
+    candidate = (SKILLS_DIR / name).resolve()
+    if candidate.parent != skills_root or not candidate.is_dir():
+        return None
+    return _skill_entry(candidate)
 
 
 def _skills_list() -> list[dict]:
@@ -1808,8 +1974,7 @@ def handle(req: dict):
             _reply(rid, r)
         elif method == "skills/get":
             uri = (params or {}).get("uri", "")
-            name = uri[len("skill://"):].split("/")[0] if uri.startswith("skill://") else ""
-            e = _skill_entry(SKILLS_DIR / name) if name else None
+            e = _skill_get(uri)
             if e is None:
                 _reply(rid, None, _rpc_error(-32602, "unknown skill uri"))
             else:
