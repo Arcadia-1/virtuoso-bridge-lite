@@ -319,6 +319,97 @@ def test_import_manifest_emits_named_connectivity_and_visible_wires() -> None:
     assert result["circuits"][0]["finalCheck"]["status"] == "saved"
 
 
+@pytest.mark.parametrize("directly_connected_port", [False, True])
+def test_import_labels_detached_wires_of_one_source_net(directly_connected_port: bool) -> None:
+    manifest = _manifest()
+    circuit = manifest["circuits"][0]
+    second = copy.deepcopy(circuit["instances"][0])
+    second.update(id="source-M1", reference="M1", sourcePosition={"x": 150, "y": 50})
+    circuit["instances"].append(second)
+    geometry = circuit["sourceGeometry"]
+    geometry["bounds"]["maxX"] = 170
+    end = {"x": 170, "y": 50}
+    geometry["junctions"].append(
+        {"id": "gate-label-right", "netName": "G", "sourcePosition": end}
+    )
+    gate_route = geometry["routes"][1]
+    if directly_connected_port:
+        point = gate_route["steps"][0]["sourcePoint"]
+        next(port for port in geometry["portOccurrences"] if port["name"] == "G")[
+            "sourcePosition"
+        ] = point
+        gate_route["start"]["sourcePoint"] = point
+        geometry["contacts"].append({
+            "id": "gate-contact", "netName": "G",
+            "endpoints": [gate_route["start"], gate_route["steps"][0]],
+        })
+        geometry["routes"].remove(gate_route)
+    else:
+        circuit["ports"] = [port for port in circuit["ports"] if port["name"] != "G"]
+        geometry["portOccurrences"] = [
+            port for port in geometry["portOccurrences"] if port["name"] != "G"
+        ]
+        start = gate_route["start"]["sourcePoint"]
+        geometry["junctions"].append(
+            {"id": "gate-label-left", "netName": "G", "sourcePosition": start}
+        )
+        gate_route["start"] = {
+            "kind": "junction", "junctionId": "gate-label-left", "sourcePoint": start,
+        }
+    geometry["routes"].append({
+        "id": "separate-gate-stub", "netName": "G",
+        "start": {"kind": "instance", "instanceId": "source-M1",
+                  "pinName": "G", "sourcePoint": {"x": 150, "y": 50}},
+        "steps": [{"kind": "junction", "junctionId": "gate-label-right", "sourcePoint": end}],
+    })
+    client = _FakeClient()
+    result = import_schematic_manifest(
+        client, manifest, _process_map(), processes=["demo180"],
+        verify=False, validate_masters=False,
+    )
+
+    assert result["passed"]
+    labels = re.findall(r'schCreateWireLabel\(cv [^"]+"([^"]+)"', "\n".join(client.operations))
+    assert labels == (["G"] if directly_connected_port else ["G", "G"])
+
+
+def test_import_opens_an_alternate_master_view_as_a_symbol() -> None:
+    mapping = _process_map()
+    mapping["processes"]["demo180"]["devices"]["nmos"]["view"] = "canvasSymbol"
+    client = _FakeClient()
+    result = import_schematic_manifest(
+        client, _manifest(), mapping, processes=["demo180"],
+        verify=False, validate_masters=False,
+    )
+
+    assert result["passed"]
+    assert 'dbOpenCellViewByType("demoPdk" "nmos4" "canvasSymbol" "schematicSymbol" "r")' in "\n".join(client.operations)
+
+
+def test_readback_rejects_a_split_between_a_device_and_its_cell_pin() -> None:
+    class ReadbackClient:
+        def execute_skill(self, skill: str, timeout: int = 60):
+            return SimpleNamespace(errors=[], output=(
+                "INSTANCES\nINST|M0|demoPdk|nmos4|(0 0)|R0|((0 0) (1 1))|1|symbol\n"
+                "TERM|D|net_device\nTERM|G|G\nTERM|S|S\nTERM|B|B\n"
+                "PARAM|l|180n\nPARAM|w|1u\nPARAM|m|1\n"
+                "NETS\nNET|net_device|1|signal|nil|M0.D\nNET|D|1|signal|nil\n"
+                "PINS\nPIN|D|inputOutput|1|D|1\nPIN|G|inputOutput|1|G|1\n"
+                "PIN|S|inputOutput|1|S|1\nPIN|B|inputOutput|1|B|1\nNOTES\nEND\n"
+            ))
+
+    mapping = _process_map()
+    source, _ = plan_manifest_circuit(_manifest()["circuits"][0], mapping, "demo180")
+    result = manifest_module.verify_manifest_circuit(
+        ReadbackClient(), source,
+        {"process": "demo180", "library": "generated_demo180", "cellName": "one_transistor"},
+        mapping,
+    )
+
+    assert not result["passed"]
+    assert result["splitComponents"] == {"D": {"net_device": ["M0.D"], "D": ["port D"]}}
+
+
 def test_import_refuses_existing_target_by_default() -> None:
     class ExistingClient(_FakeClient):
         def execute_skill(self, skill: str, timeout: int = 60):

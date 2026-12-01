@@ -26,7 +26,6 @@ import uuid
 
 from virtuoso_bridge.virtuoso.editor import ensure_operation_response
 from virtuoso_bridge.virtuoso.ops import (
-    default_view_type_for,
     escape_skill_string,
     open_cell_view,
     skill_point,
@@ -670,12 +669,11 @@ def _create_instance(
     library = str(item["targetLibrary"])
     cell = str(item["targetCell"])
     view = str(item.get("targetView", "symbol"))
-    view_type = default_view_type_for(view)
     reference = str(item["reference"])
     return (
         "let((vbMaster vbInst vbResult) "
         f'vbMaster = dbOpenCellViewByType({_q(library)} {_q(cell)} {_q(view)} '
-        f'{_q(view_type)} "r") '
+        '"schematicSymbol" "r") '
         'unless(vbMaster error("instance master open failed")) '
         "vbResult = unwindProtect(progn("
         f'vbInst = dbCreateInst(cv vbMaster {_q(reference)} '
@@ -738,19 +736,23 @@ def _label_instance_term_at_center(instance: str, term: str, net: str) -> str:
     )
 
 
-def _wire_on_net(points: Sequence[tuple[float, float]], net_name: str) -> str | None:
-    compact = [points[0]] if points else []
-    for point in points[1:]:
-        if point != compact[-1]:
-            compact.append(point)
-    if len(compact) < 2:
-        return None
+def _wire_on_net(start: PointLike, end: PointLike, net_name: str, *, label: bool) -> str:
+    label_command = ""
+    if label:
+        orientation = "R90" if start[0] == end[0] else "R0"
+        label_command = (
+            "rbWire = car(rbWires) "
+            'unless(rbWire error("wire for net label was not created")) '
+            f'unless(schCreateWireLabel(cv rbWire centerBox(rbWire~>bBox) {_q(net_name)} '
+            f'"lowerCenter" "{orientation}" "stick" 0.05 nil) error("wire label creation failed")) '
+        )
     return (
-        "let((rbNet rbWires) "
+        "let((rbNet rbWires rbWire) "
         f"rbNet = {_find_net_expr(net_name)} "
         'unless(rbNet error("wire net not found")) '
-        f'rbWires = schCreateWire(cv "route" "full" {skill_point_list(compact)} 0 0 0 nil nil) '
+        f'rbWires = schCreateWire(cv "route" "full" {skill_point_list([start, end])} 0 0 0 nil nil) '
         "foreach(rbFig rbWires dbAddFigToNet(rbFig rbNet)) "
+        f"{label_command}"
         "rbWires)"
     )
 
@@ -1158,29 +1160,69 @@ def _orthogonal_segments(start: PointLike, end: PointLike) -> list[list[PointLik
     return [[start, bend], [bend, end]]
 
 
-def _add_path_commands(
-    commands: list[str],
+WireSegment = tuple[str, PointLike, PointLike]
+
+
+def _wire_segments(
     rows: Sequence[Mapping[str, Any]],
     grid: float,
     *,
     orthogonal: bool,
-) -> int:
-    count = 0
+) -> list[WireSegment]:
+    wires = []
     for row in rows:
         points = [_point_to_uu(point, grid) for point in row["points"]]
         if orthogonal:
-            segments: list[list[PointLike]] = []
-            for point in points[1:]:
-                segments.extend(_orthogonal_segments(points[0], point))
+            segments = [
+                pair for point in points[1:] for pair in _orthogonal_segments(points[0], point)
+            ]
         else:
             # Some IC6.1.8 builds keep only the first leg of a multi-bend wire.
             segments = [list(pair) for pair in zip(points, points[1:])]
-        for segment in segments:
-            command = _wire_on_net(segment, str(row["netName"]))
-            if command:
-                commands.append(command)
-                count += 1
-    return count
+        wires.extend((str(row["netName"]), start, end) for start, end in segments if start != end)
+    return wires
+
+
+def _wire_island_labels(
+    wires: Sequence[WireSegment], ports: Sequence[Mapping[str, Any]], grid: float,
+) -> set[int]:
+    """Choose a wire to name in each island of a split net without a named pin."""
+    graphs: dict[str, dict[PointLike, list[tuple[PointLike, int]]]] = {}
+    for index, (net, start, end) in enumerate(wires):
+        graph = graphs.setdefault(net, {})
+        graph.setdefault(start, []).append((end, index))
+        graph.setdefault(end, []).append((start, index))
+    named_pins = {
+        (str(port["netName"]), _point_to_uu(port["xy"], grid))
+        for port in ports if port["name"] == port["netName"]
+    }
+    for net, point in named_pins:
+        if net in graphs:
+            graphs[net].setdefault(point, [])
+    labels: set[int] = set()
+    for net, graph in graphs.items():
+        visited: set[PointLike] = set()
+        islands: list[tuple[int | None, bool]] = []
+        for origin in graph:
+            if origin in visited:
+                continue
+            pending = [origin]
+            visited.add(origin)
+            named = False
+            while pending:
+                point = pending.pop()
+                named |= (net, point) in named_pins
+                for neighbor, _ in graph[point]:
+                    if neighbor not in visited:
+                        visited.add(neighbor)
+                        pending.append(neighbor)
+            first_wire = graph[origin][0][1] if graph[origin] else None
+            islands.append((first_wire, named))
+        if len(islands) > 1:
+            labels.update(
+                index for index, named in islands if index is not None and not named
+            )
+    return labels
 
 
 def _checked_skill_output(
@@ -1437,8 +1479,8 @@ def import_manifest_circuit(
                 )
             )
 
-    wire_commands = _add_path_commands(
-        commands, [row for row in layout["routes"] if row["id"] not in display_ids],
+    wires = _wire_segments(
+        [row for row in layout["routes"] if row["id"] not in display_ids],
         grid, orthogonal=False,
     )
     for row in display_rails:
@@ -1457,9 +1499,12 @@ def import_manifest_circuit(
         "bulkShorts",
         "annotationStubs",
     ):
-        wire_commands += _add_path_commands(
-            commands, layout[key], grid, orthogonal=True
-        )
+        wires.extend(_wire_segments(layout[key], grid, orthogonal=True))
+    wire_labels = _wire_island_labels(wires, layout["ports"], grid)
+    commands.extend(
+        _wire_on_net(start, end, net, label=index in wire_labels)
+        for index, (net, start, end) in enumerate(wires)
+    )
     for port in layout["ports"]:
         xy = _point_to_uu(port["xy"], grid)
         commands.append(_create_pin(str(port["name"]), xy, pin_orientation(port)))
@@ -1522,7 +1567,7 @@ def import_manifest_circuit(
         "logicalPorts": [str(item["name"]) for item in prepared["ports"]],
         "portOccurrences": len(layout["ports"]),
         "nets": len(prepared["nets"]),
-        "wireCommands": wire_commands,
+        "wireCommands": len(wires),
         "displayOnlyRails": [
             {"id": row["id"], "sourceNet": row["netName"],
              "points": [list(_point_to_uu(point, grid)) for point in row["points"]]}
@@ -1778,6 +1823,15 @@ def verify_manifest_circuit(
     expected_terms_by_net: dict[str, list[str]] = {}
     component_terms: dict[str, dict[str, list[str]]] = {}
     parameter_errors: list[str] = []
+
+    def record_connection(name: str, expected_net: str, actual_net: str | None) -> None:
+        expected_terms_by_net.setdefault(expected_net, []).append(name)
+        if actual_net is None:
+            errors.append(f"{name} is unconnected")
+            return
+        actual_by_expected_net.setdefault(expected_net, set()).add(actual_net)
+        component_terms.setdefault(expected_net, {}).setdefault(actual_net, []).append(name)
+
     if len(by_name) != len(prepared_source["instances"]):
         errors.append(
             f'instance count {len(by_name)} != {len(prepared_source["instances"])}'
@@ -1823,18 +1877,17 @@ def verify_manifest_circuit(
                 )
         for node in expected["nodes"]:
             term = str(node["pinName"])
-            expected_net = str(node["netName"])
-            expected_terms_by_net.setdefault(expected_net, []).append(
-                f"{reference}.{term}"
+            record_connection(
+                f"{reference}.{term}", str(node["netName"]), actual["terms"].get(term)
             )
-            actual_net = actual.get("terms", {}).get(term)
-            if actual_net is None:
-                errors.append(f"{reference}.{term} is unconnected")
-            else:
-                actual_by_expected_net.setdefault(expected_net, set()).add(actual_net)
-                component_terms.setdefault(expected_net, {}).setdefault(
-                    actual_net, []
-                ).append(f"{reference}.{term}")
+
+    expected_port_nets = {
+        str(item["name"]): str(item["netName"]) for item in prepared_source["ports"]
+    }
+    for name, expected_net in expected_port_nets.items():
+        pin = data["pins"].get(name)
+        if pin is not None:
+            record_connection(f"port {name}", expected_net, pin.get("net"))
 
     for source_net, actual_nets in sorted(actual_by_expected_net.items()):
         if len(actual_nets) != 1:
@@ -1852,7 +1905,7 @@ def verify_manifest_circuit(
             merged_components[actual_net] = sorted(source_nets)
             errors.append(f"source nets {sorted(source_nets)} merged as {actual_net!r}")
 
-    expected_pins = {str(item["name"]) for item in prepared_source["ports"]}
+    expected_pins = set(expected_port_nets)
     missing_pins = sorted(expected_pins - set(data["pins"]))
     if missing_pins:
         errors.append(f"missing pins {missing_pins}")
@@ -1863,10 +1916,6 @@ def verify_manifest_circuit(
     )
     if bad_directions:
         errors.append(f"non-inout pins {bad_directions}")
-    expected_port_nets = {
-        str(item["name"]): str(item["netName"])
-        for item in prepared_source["ports"]
-    }
     bad_port_nets = sorted(
         f"{name}:{data['pins'][name].get('net')!r}!={net!r}"
         for name, net in expected_port_nets.items()
