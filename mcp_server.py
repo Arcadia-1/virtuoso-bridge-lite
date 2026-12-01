@@ -739,11 +739,22 @@ def _impl_maestro_read(a: dict) -> dict:
     from virtuoso_bridge.virtuoso.maestro.reader import NoResults
     if not a.get("session") or not a.get("history") or "test" in a:
         raise ValueError("test_results requires an explicit session and history, not a test name")
-    if a.get("compact", False):
+    compact = bool(a.get("compact", False))
+    if compact:
         data = _client().maestro.read_results(a["session"], history=a["history"], compact=True)
+    else:
+        data = _client().maestro.read_results(a["session"], history=a["history"])
+    if isinstance(data, NoResults):
+        reason = data.reason or "no Maestro results available"
+        response = _tool_error(reason)
+        response["structuredContent"] = {
+            "session": a["session"],
+            "history": a["history"],
+            "reason": reason,
+        }
+        return response
+    if compact:
         payload = {"session": a["session"], "history": a["history"], **data}
-        if getattr(data, "reason", None):
-            payload["no_results_reason"] = data.reason
         # Do not send the generic truncation placeholder as successful data.
         if len(json.dumps(payload, default=str)) > STRUCT_LIMIT:
             response = _tool_error(
@@ -760,19 +771,7 @@ def _impl_maestro_read(a: dict) -> dict:
             f"Maestro results: {len(points)} points, {count} scalar outputs. "
             "Complete measurements and provenance are in structuredContent; no values were sampled."
         )
-        if "no_results_reason" in payload:
-            summary = "No Maestro results: " + payload["no_results_reason"]
         return _text_result(summary, payload)
-    data = _client().maestro.read_results(a["session"], history=a["history"])
-    if isinstance(data, NoResults):
-        reason = data.reason or "no Maestro results available"
-        response = _tool_error(reason)
-        response["structuredContent"] = {
-            "session": a["session"],
-            "history": a["history"],
-            "reason": reason,
-        }
-        return response
     return _text_result(json.dumps(data, default=str, indent=2)[:TEXT_LIMIT], data)
 
 

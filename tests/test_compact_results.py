@@ -116,7 +116,11 @@ def test_compact_channel_loss_does_not_queue_cleanup_or_followup_reads(message):
     assert isinstance(result, NoResults) and message in result.reason
     assert client.execute_skill.call_count == 2
     client.download_file.assert_not_called()
-    assert all("deleteFile" not in call.args[0] for call in client.execute_skill.call_args_list)
+    assert "maeExportOutputView(" in client.execute_skill.call_args_list[1].args[0]
+    assert not any(
+        call.args[0].startswith("deleteFile(")
+        for call in client.execute_skill.call_args_list
+    )
 
 
 def test_compact_keeps_tiny_values_unicode_and_failed_specs():
@@ -191,7 +195,9 @@ def test_mcp_compact_retains_no_results_reason(monkeypatch):
     read = Mock(return_value=NoResults("CSV export unavailable"))
     monkeypatch.setattr(mcp, "_client", lambda: SimpleNamespace(maestro=SimpleNamespace(read_results=read)))
     result = mcp._impl_maestro_read({"session": "s1", "history": "H", "compact": True})
-    assert result["structuredContent"]["no_results_reason"] == "CSV export unavailable"
+    assert result["isError"] is True
+    assert result["structuredContent"]["reason"] == "CSV export unavailable"
+    assert result["structuredContent"]["session"] == "s1"
     assert result["structuredContent"]["history"] == "H"
 
 
@@ -206,7 +212,8 @@ def test_mcp_compact_preserves_actual_blocked_ciw_reason(monkeypatch):
     ))
     monkeypatch.setattr(mcp, "_client", lambda: client)
     result = mcp._impl_maestro_read({"session": "s1", "history": "H", "compact": True})
-    assert "ADE blocked" in result["structuredContent"]["no_results_reason"]
+    assert result["isError"] is True
+    assert "ADE blocked" in result["structuredContent"]["reason"]
     assert result["structuredContent"]["session"] == "s1"
     assert result["structuredContent"]["history"] == "H"
     client.execute_skill.assert_not_called()
