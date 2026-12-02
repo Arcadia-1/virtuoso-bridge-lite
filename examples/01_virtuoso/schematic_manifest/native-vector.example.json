@@ -1,0 +1,402 @@
+{
+  "schema": "virtuoso-bridge-exact-schematic-v2",
+  "circuits": [
+    {
+      "cellName": "vector_child",
+      "nativeConnectivity": true,
+      "nets": [
+        "B<0>",
+        "B<1>"
+      ],
+      "ports": [
+        {
+          "name": "B<0:1>",
+          "direction": "input",
+          "netNames": [
+            "B<0>",
+            "B<1>"
+          ]
+        }
+      ],
+      "instances": [],
+      "instanceGroups": [],
+      "sourceGeometry": {
+        "bounds": {
+          "minX": 0,
+          "minY": 0,
+          "maxX": 0,
+          "maxY": 0
+        },
+        "portOccurrences": [
+          {
+            "name": "B<0:1>",
+            "occurrenceId": "B<0:1>-marker",
+            "sourcePosition": {
+              "x": 0,
+              "y": 0
+            },
+            "sourceTransform": {
+              "rotation": 0,
+              "mirror": "none"
+            }
+          }
+        ],
+        "routes": [],
+        "junctions": [],
+        "contacts": []
+      }
+    },
+    {
+      "cellName": "tap_sink",
+      "nativeConnectivity": true,
+      "nets": [
+        "K"
+      ],
+      "ports": [
+        {
+          "name": "K",
+          "direction": "input",
+          "netName": "K"
+        }
+      ],
+      "instances": [],
+      "instanceGroups": [],
+      "sourceGeometry": {
+        "bounds": {
+          "minX": 0,
+          "minY": 0,
+          "maxX": 0,
+          "maxY": 0
+        },
+        "portOccurrences": [
+          {
+            "name": "K",
+            "occurrenceId": "K-marker",
+            "sourcePosition": {
+              "x": 0,
+              "y": 0
+            },
+            "sourceTransform": {
+              "rotation": 0,
+              "mirror": "none"
+            }
+          }
+        ],
+        "routes": [],
+        "junctions": [],
+        "contacts": []
+      }
+    },
+    {
+      "cellName": "vector_parent",
+      "nativeConnectivity": true,
+      "nets": [
+        "A<1>",
+        "A<0>",
+        "D0",
+        "D1",
+        "D2",
+        "D3",
+        "U0",
+        "U1",
+        "U2",
+        "U3"
+      ],
+      "netAliases": {
+        "A<1>": [
+          "branch_high"
+        ]
+      },
+      "ports": [
+        {
+          "name": "A<1:0>",
+          "direction": "input",
+          "netNames": [
+            "A<1>",
+            "A<0>"
+          ]
+        }
+      ],
+      "instances": [
+        {
+          "id": "child-call",
+          "reference": "X1",
+          "deviceClass": "vector_child",
+          "sourcePosition": {
+            "x": 4,
+            "y": 0
+          },
+          "sourceTransform": {
+            "rotation": 0,
+            "mirror": "none"
+          },
+          "nodes": [
+            {
+              "sourcePinName": "B<0:1>",
+              "pinName": "B<0:1>",
+              "netNames": [
+                "A<1>",
+                "A<0>"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "tap-first",
+          "reference": "X2",
+          "deviceClass": "tap_sink",
+          "sourcePosition": {
+            "x": 2,
+            "y": -2
+          },
+          "sourceTransform": {
+            "rotation": 0,
+            "mirror": "none"
+          },
+          "nodes": [
+            {
+              "sourcePinName": "K",
+              "pinName": "K",
+              "netName": "A<1>"
+            }
+          ]
+        },
+        {
+          "id": "tap-second",
+          "reference": "X3",
+          "deviceClass": "tap_sink",
+          "sourcePosition": {
+            "x": 6,
+            "y": -2
+          },
+          "sourceTransform": {
+            "rotation": 0,
+            "mirror": "none"
+          },
+          "nodes": [
+            {
+              "sourcePinName": "K",
+              "pinName": "K",
+              "netName": "A<1>"
+            }
+          ]
+        },
+        {
+          "id": "down-first",
+          "reference": "XD<1>",
+          "deviceClass": "vector_child",
+          "sourcePosition": {
+            "x": 4,
+            "y": -4
+          },
+          "sourceTransform": {
+            "rotation": 0,
+            "mirror": "none"
+          },
+          "nodes": [
+            {
+              "sourcePinName": "B<0:1>",
+              "pinName": "B<0:1>",
+              "netNames": [
+                "D0",
+                "D1"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "down-second",
+          "reference": "XD<0>",
+          "deviceClass": "vector_child",
+          "sourcePosition": null,
+          "sourceTransform": null,
+          "nodes": [
+            {
+              "sourcePinName": "B<0:1>",
+              "pinName": "B<0:1>",
+              "netNames": [
+                "D2",
+                "D3"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "up-first",
+          "reference": "XU<0>",
+          "deviceClass": "vector_child",
+          "sourcePosition": {
+            "x": 4,
+            "y": -8
+          },
+          "sourceTransform": {
+            "rotation": 0,
+            "mirror": "none"
+          },
+          "nodes": [
+            {
+              "sourcePinName": "B<0:1>",
+              "pinName": "B<0:1>",
+              "netNames": [
+                "U0",
+                "U1"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "up-second",
+          "reference": "XU<1>",
+          "deviceClass": "vector_child",
+          "sourcePosition": null,
+          "sourceTransform": null,
+          "nodes": [
+            {
+              "sourcePinName": "B<0:1>",
+              "pinName": "B<0:1>",
+              "netNames": [
+                "U2",
+                "U3"
+              ]
+            }
+          ]
+        }
+      ],
+      "instanceGroups": [
+        {
+          "id": "down",
+          "reference": "XD<1:0>",
+          "leaderId": "down-first",
+          "memberIds": [
+            "down-first",
+            "down-second"
+          ],
+          "collapsed": true
+        },
+        {
+          "id": "up",
+          "reference": "XU<0:1>",
+          "leaderId": "up-first",
+          "memberIds": [
+            "up-first",
+            "up-second"
+          ],
+          "collapsed": true
+        }
+      ],
+      "sourceGeometry": {
+        "bounds": {
+          "minX": 0,
+          "minY": -8,
+          "maxX": 6,
+          "maxY": 0
+        },
+        "portOccurrences": [
+          {
+            "name": "A<1:0>",
+            "occurrenceId": "A<1:0>-marker",
+            "sourcePosition": {
+              "x": 0,
+              "y": 0
+            },
+            "sourceTransform": {
+              "rotation": 0,
+              "mirror": "none"
+            }
+          }
+        ],
+        "routes": [
+          {
+            "id": "left",
+            "start": {
+              "kind": "port",
+              "instanceId": "A<1:0>-marker",
+              "pinName": "P",
+              "sourcePoint": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            "steps": [
+              {
+                "kind": "junction",
+                "junctionId": "branch",
+                "sourcePoint": {
+                  "x": 2,
+                  "y": 0
+                }
+              }
+            ],
+            "netNames": [
+              "A<1>",
+              "A<0>"
+            ]
+          },
+          {
+            "id": "right",
+            "start": {
+              "kind": "junction",
+              "junctionId": "branch",
+              "sourcePoint": {
+                "x": 2,
+                "y": 0
+              }
+            },
+            "steps": [
+              {
+                "kind": "instance",
+                "instanceId": "child-call",
+                "pinName": "B<0:1>",
+                "sourcePoint": {
+                  "x": 4,
+                  "y": 0
+                }
+              }
+            ],
+            "netNames": [
+              "A<1>",
+              "A<0>"
+            ]
+          },
+          {
+            "id": "tap",
+            "start": {
+              "kind": "junction",
+              "junctionId": "branch",
+              "sourcePoint": {
+                "x": 2,
+                "y": 0
+              }
+            },
+            "steps": [
+              {
+                "kind": "instance",
+                "instanceId": "tap-first",
+                "pinName": "K",
+                "sourcePoint": {
+                  "x": 2,
+                  "y": -2
+                }
+              }
+            ],
+            "netName": "A<1>"
+          }
+        ],
+        "junctions": [
+          {
+            "id": "branch",
+            "sourcePosition": {
+              "x": 2,
+              "y": 0
+            },
+            "netNames": [
+              "A<1>",
+              "A<0>"
+            ]
+          }
+        ],
+        "contacts": []
+      }
+    }
+  ]
+}
