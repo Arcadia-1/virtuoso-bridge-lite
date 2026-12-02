@@ -7,7 +7,7 @@ runs without them. Tests are organised in three layers by what they need.
 |---|---|---|---|
 | Offline | nothing | CI and every checkout | everything not listed below |
 | Recorded Cadence output | nothing to run; any Virtuoso to re-record | CI and every checkout | `test_recorded_cadence_regressions.py`, `fixtures/cadence/` |
-| Live | a Virtuoso session reached through the bridge | a maintainer's own machine, by hand | `test_bridge_live.py`, `test_bridge_live_gds.py`, `test_geometry_regressions_live.py` |
+| Live | a Virtuoso session reached through the bridge | a maintainer's own machine, by hand | `test_bridge_live.py`, `test_bridge_live_gds.py`, `test_geometry_regressions_live.py`, `test_schematic_manifest_native.py` |
 
 ```bash
 uv run --extra dev pytest            # offline + recorded layers
@@ -216,6 +216,20 @@ profiled connections, single submission after a lost reply, and failure retentio
 | `VB_TEST_PDK_LIB`, `VB_TEST_NMOS_CELL` | CDF-callback check on a PDK MOS with a `fingers`/`nf` CDF |
 | `VB_TEST_STREAM_MAP` | GDS export (caller-host layer map; also needs `VB_TEST_LAYER`) |
 | `VB_TEST_MAESTRO=1` | Maestro sweep and durable-job checks (uses ADE licenses) |
+
+### Native schematic manifest
+
+On a licensed Linux host, run the synthetic bus and array regression in two
+isolated headless Virtuoso sessions. The test creates a private scratch
+library and uses the installed `basic` pin masters. It verifies `schCheck`,
+uses the schematic to generate the child symbol, and verifies the saved
+signals and native array member indices from an independent session.
+
+```bash
+VB_RUN_NATIVE_MANIFEST_TESTS=1 VB_TEST_VIRTUOSO=/path/to/virtuoso \
+VB_TEST_BASIC_LIB=/path/to/cdslib/basic \
+uv run --extra dev pytest tests/test_schematic_manifest_native.py -v
+```
 
 ## Known bugs as strict xfails
 

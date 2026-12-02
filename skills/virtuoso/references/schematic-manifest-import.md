@@ -56,11 +56,47 @@ down.  The converter flips y for Virtuoso.  Source rotations are multiples of
 See `examples/01_virtuoso/schematic_manifest/source.example.json` for the
 complete JSON shape.
 
-Preflight is strict: schemas must be the supported v1 identifiers; circuit,
+Preflight is strict: schemas must use a supported identifier; circuit,
 instance, route, contact, port-occurrence, and junction identifiers must be
 unique; coordinates must be finite; rotations must be exact multiples of 90°;
 and every net, pin, and endpoint reference must resolve unambiguously. Multiple
 selections may not resolve to the same output library/cell.
+
+## Native bus terminals and arrays
+
+Select `virtuoso-bridge-exact-schematic-v2` and set `nativeConnectivity` to
+`true` in each circuit. The v1 scalar format still uses its existing entry
+point. [The synthetic example](../../../examples/01_virtuoso/schematic_manifest/native-vector.example.json)
+shows a parent with descending port order, a child with ascending port order,
+a scalar tap, a second branch and two native arrays.
+
+Declare canonical scalar OA signal names in `nets`. A port, instance node,
+junction, route or contact may use `netName` for a scalar connection or
+`netNames` for two or more ordered signals. Supply one node per physical
+master pin. Instance vectors use the target terminal's declared member order.
+For example, `B<0:1>` with `netNames: ["A<1>", "A<0>"]` binds `B<0>` to
+`A<1>` and `B<1>` to `A<0>`. A scalar route can select a named member of an
+aggregate endpoint. A port occurrence may inherit its connection from its
+logical port. Supply `input`, `output`, or `inputOutput` for the optional
+native port direction. `inout` is accepted as `inputOutput`.
+
+Map optional display aliases under `netAliases` using canonical scalar names
+as keys. Bridge stores the aliases as schematic metadata and connects all
+branches using canonical signal names. Terminals whose declared connection
+has no source route receive a named wire stub when needed. The staged and
+installed schematics are checked against the ordered OA signal records.
+
+For each array, declare an `instanceGroups` entry with `id`, native range
+`reference` such as `X<0:1>`, `leaderId`, ordered `memberIds` and
+`collapsed: true`. List the full logical instances in `instances`. The first
+member supplies the physical placement and each later member has a null or
+absent placement and transform. Members must use the same master and
+parameters. Bridge creates one native schematic instance with the declared
+range and connects its array members in range order.
+
+Import a child schematic first, then generate its symbol and measure its
+formal pins for the parent's process map. The parent can then bind to the
+child symbol's actual view and pin offsets.
 
 ## Process-map contract
 

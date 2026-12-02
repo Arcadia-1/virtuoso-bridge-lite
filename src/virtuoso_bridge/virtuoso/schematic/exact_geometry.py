@@ -16,6 +16,8 @@ from dataclasses import dataclass
 import math
 from typing import Any, Mapping, Sequence
 
+from virtuoso_bridge.virtuoso.schematic.manifest_connectivity import carries_net
+
 
 Point = tuple[float, float]
 Expression = tuple[str, Point]
@@ -242,6 +244,8 @@ def solve_exact_geometry(
                 f'{instance_id}.{endpoint["pinName"]}'
             )
         matching = [row for row in rows if row["netName"] == net_name]
+        if not matching and source.get("nativeConnectivity") is True:
+            matching = [row for row in rows if carries_net(row["netName"], net_name)]
         if len(matching) == 1:
             return matching[0]["expression"]
         candidates = [
