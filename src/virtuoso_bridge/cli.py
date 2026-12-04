@@ -1167,10 +1167,15 @@ def cli_inspect_dialogs(
     return {"clear": 0, "blocked": 2, "indeterminate": 1}[report.status]
 
 
-def cli_list_windows(*, json_output: bool = False, top_level: bool = False) -> int:
+def cli_list_windows(
+    *, json_output: bool = False, top_level: bool = False, timeout: int = 15,
+) -> int:
     """List Virtuoso-related X11 windows without dismissing anything."""
     import json
 
+    if timeout <= 0:
+        print("Error: --timeout must be a positive number of seconds", file=sys.stderr)
+        return 2
     if json_output:
         load_vb_env()
     else:
@@ -1183,6 +1188,7 @@ def cli_list_windows(*, json_output: bool = False, top_level: bool = False) -> i
             user,
             profile=_get_cli_profile(),
             top_level=top_level,
+            timeout=timeout,
         )
     finally:
         _close_quietly(runner)
@@ -2436,6 +2442,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_list_windows = subparsers.add_parser(
         "list-windows", help="List Virtuoso-related X11 windows")
+    sp_list_windows.add_argument("--timeout", type=int, default=15,
+                                 help="Window enumeration timeout in seconds (default: 15)")
     sp_list_windows.add_argument("--json", action="store_true",
                                  help="Output a JSON array")
     sp_list_windows.add_argument(
@@ -2842,6 +2850,7 @@ def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
         "list-windows": lambda: cli_list_windows(
             json_output=getattr(args, "json", False),
             top_level=getattr(args, "top_level", False),
+            timeout=args.timeout,
         ),
         "dismiss-window": lambda: cli_dismiss_window(
             window_id=getattr(args, "window_id"),

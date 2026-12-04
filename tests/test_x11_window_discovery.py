@@ -265,6 +265,26 @@ def test_x11_wrapper_requests_top_level_mode(monkeypatch) -> None:
     assert any("--list-windows --json --top-level" in cmd for cmd in runner.commands)
 
 
+def test_cli_window_enumeration_timeout(monkeypatch) -> None:
+    runner = _Runner({"--list-windows": '{"kind":"ciw"}'})
+    monkeypatch.setattr(cli, "_make_ssh_runner", lambda: (runner, "designer"))
+    monkeypatch.setattr(cli, "load_vb_env", lambda: None)
+    monkeypatch.setattr(x11, "load_vb_env", lambda: None)
+    budgets = []
+    original = runner.run_command
+
+    def capture(command, timeout=None):
+        if "--list-windows" in command:
+            budgets.append(timeout)
+        return original(command, timeout=timeout)
+
+    monkeypatch.setattr(runner, "run_command", capture)
+    assert cli.cli_list_windows(json_output=True) == 0
+    assert cli.cli_list_windows(json_output=True, timeout=45) == 0
+    assert cli.cli_list_windows(json_output=True, timeout=0) == 2
+    assert budgets == [15, 45]
+
+
 def test_x11_wrapper_prioritizes_selected_bootstrap_result(monkeypatch) -> None:
     monkeypatch.setattr(x11, "load_vb_env", lambda: None)
     runner = _Runner({

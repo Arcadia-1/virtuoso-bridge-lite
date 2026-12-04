@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import logging
 import os
 import shlex
@@ -248,8 +249,11 @@ def list_windows(
     display: str | None = None,
     profile: str | None = None,
     top_level: bool = False,
+    *, timeout: float = 15,
 ) -> list[dict[str, Any]]:
     """Enumerate Virtuoso-related X11 windows without dismissing anything."""
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be positive and finite")
     load_vb_env()
     try:
         script = _ensure_helper(runner, user, profile)
@@ -262,7 +266,7 @@ def list_windows(
         cmd += " --top-level"
     if resolved:
         cmd += f" {shlex.quote(resolved)}"
-    result = _run(runner, cmd, timeout=15)
+    result = _run(runner, cmd, timeout=timeout)
     return _parse_result(result)
 
 
@@ -278,7 +282,6 @@ def inspect_dialogs(
     With ``deploy_helper=False`` its source is streamed to the remote Python
     on stdin instead, so nothing is written to the remote host.
     """
-    import math
 
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
         raise ValueError("pid must be a positive integer")
@@ -357,7 +360,6 @@ def dialog_close_exchange(
     profile: str | None = None, timeout: float = 30,
 ) -> dict[str, Any]:
     """Use a version-scoped native helper; no shell/key fallback or retry."""
-    import math
 
     if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be positive and finite")
