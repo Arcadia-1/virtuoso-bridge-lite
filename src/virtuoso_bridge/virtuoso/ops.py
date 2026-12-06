@@ -96,10 +96,16 @@ def open_window(
     hierarchy level, as Shift+F does; otherwise instances may be drawn as
     empty boxes (stop level 0, the Ctrl+F state). A reused window keeps its
     own display settings.
+
+    A cellview already open in memory (another window, a script) is opened
+    in the mode it has there; ``mode`` applies only when it is not open. A
+    different mode makes Virtuoso raise its modal "Change Edit Mode" dialog,
+    which blocks the session until someone answers it.
     """
     elib = escape_skill_string(lib)
     ecell = escape_skill_string(cell)
     eview = escape_skill_string(view)
+    emode = escape_skill_string(mode)
     resolved_view_type = view_type or default_view_type_for(view)
     evtype = escape_skill_string(resolved_view_type)
     return (
@@ -114,8 +120,13 @@ def open_window(
         f'      existing = w))) '
         f'if(existing '
         f'  then hiRaiseWindow(existing) window = existing '
-        f'  else window = geOpen(?lib "{elib}" ?cell "{ecell}" '
-        f'    ?view "{eview}" ?viewType "{evtype}" ?mode "{mode}") '
+        f'  else let((held) '
+        f'    foreach(cv dbGetOpenCellViews() '
+        f'      when(cv~>libName == "{elib}" && cv~>cellName == "{ecell}" '
+        f'           && cv~>viewName == "{eview}" held = cv~>mode)) '
+        f'    window = geOpen(?lib "{elib}" ?cell "{ecell}" '
+        f'      ?view "{eview}" ?viewType "{evtype}" '
+        f'      ?mode if(held if(held == "r" "r" "a") "{emode}"))) '
         f'{_show_layout_hierarchy("window") if show_hierarchy else ""}) '
         f'window)'
     )
