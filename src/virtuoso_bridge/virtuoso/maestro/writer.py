@@ -41,6 +41,9 @@ def _q(client: VirtuosoClient, expr: str, timeout: float | None = None) -> str:
             raise RequestRecoveryError(r)
         if getattr(r, "metadata", {}).get("dialog_guard"):
             raise DialogBlockedError(r)
+        if getattr(r, "metadata", {}).get("maestro_run_guard"):
+            from virtuoso_bridge.virtuoso.maestro.guard import MaestroRunRefused
+            raise MaestroRunRefused(r)
         error = RuntimeError(f"SKILL error: {r.errors[0]}")
         error.result = r
         raise error
@@ -870,9 +873,27 @@ procedure(_vb_sim_done_{nonce}(session runID)
             phase="completion_wait", simulation_start_sent=True,
         )
         raise MaestroCompletionUnknown(result) from exc
+    _warn_runaway_logging_helpers(client, history_name)
     if check:
         _check_run_points(client, history_name, session=session, lib=lib, cell=cell)
     return history, status
+
+
+def _warn_runaway_logging_helpers(client: VirtuosoClient, history: str) -> None:
+    """Log an error for a Maestro logging helper that is runaway after this run.
+
+    Never fails the finished run; see :mod:`virtuoso_bridge.virtuoso.maestro.guard`.
+    """
+    from virtuoso_bridge.virtuoso.maestro.guard import check_logging_helpers, guard_level
+    if guard_level() == "off":
+        return
+    try:
+        problems = check_logging_helpers(client)
+    except Exception as exc:
+        logger.warning("Maestro logging-helper check skipped: %s", exc)
+        return
+    for problem in problems:
+        logger.error("Runaway Maestro logging helper after %s: %s", history, problem)
 
 
 def _check_run_points(client: VirtuosoClient, history: str, *, session: str,

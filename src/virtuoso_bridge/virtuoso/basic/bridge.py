@@ -670,7 +670,21 @@ class VirtuosoClient(VirtuosoInterface):
         the preflight; failed in-flight operations are never replayed by the
         guard. ``enable_guard(protect_inflight=True)`` uses recoverable requests
         with no daemon SIGINT timer; preflight-only/legacy mode is unchanged.
+
+        A request that calls ``maeRunSimulation`` is first checked by the
+        Maestro run guard (``VB_MAESTRO_GUARD``); a refused request is not
+        sent and returns an error with ``metadata["maestro_run_guard"]``.
         """
+        if "maeRunSimulation" in skill_code:
+            from virtuoso_bridge.virtuoso.maestro.guard import maestro_run_refusal
+            started = time.monotonic()
+            reason = maestro_run_refusal(self, skill_code)
+            if reason:
+                return VirtuosoResult(
+                    status=ExecutionStatus.ERROR, errors=[reason],
+                    metadata={"maestro_run_guard": True, "request_sent": False,
+                              "outcome": "not_started"},
+                    execution_time=time.monotonic() - started)
         if not self.dialogs.enabled:
             return self._execute_skill_unguarded(skill_code, timeout, retry_connect=retry_connect)
         started = time.monotonic()

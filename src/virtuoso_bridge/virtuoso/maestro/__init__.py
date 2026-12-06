@@ -5,6 +5,10 @@ from virtuoso_bridge.virtuoso.maestro.engine import (
     MaestroEngineOutcomeUnknown, get_engine, set_engine,
 )
 
+from virtuoso_bridge.virtuoso.maestro.guard import (
+    MaestroRunRefused,
+    check_logging_helpers,
+)
 from virtuoso_bridge.virtuoso.maestro.lifecycle import (
     open_session,
     close_session,
@@ -119,6 +123,9 @@ __all__ = [
     "MaestroEngineConfig", "MaestroEngineChangeResult", "MaestroEngineError",
     "MaestroEngineOutcomeUnknown", "get_engine", "set_engine",
     "MaestroOps",
+    # run guard
+    "MaestroRunRefused",
+    "check_logging_helpers",
     # session
     "open_session",
     "close_session",

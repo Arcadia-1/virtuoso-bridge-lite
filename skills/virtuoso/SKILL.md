@@ -69,6 +69,12 @@ Before popup-prone operations or timeout recovery, read
 It is the authority for dialog ownership, opt-in guards, request receipts and
 explicitly reviewed informational close.
 
+Maestro runs go through `open_gui_session()` + `run_and_wait()`. The bridge
+refuses `maeOpenSetup` + `maeRunSimulation` in one request and any run while a
+Maestro logging helper is runaway (`VB_MAESTRO_GUARD`, see "Run guard" in
+[simulation-flow.md](references/simulation-flow.md)). A refusal names its
+cause; fix the cause rather than switching the guard off.
+
 When a form setting has no API path to the netlist (e.g. tran Transient
 Noise, the pnoise jitter event), drive the form as a last resort per
 [gui-fallback.md](references/gui-fallback.md) and verify the netlist.

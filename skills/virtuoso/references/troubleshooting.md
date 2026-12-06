@@ -230,6 +230,16 @@ Older Virtuoso versions may not have `mae*` API. Use `asi*` equivalents instead.
 ### `maeGetSetup(?typeName "globalVar")` reports an unsupported type
 `"globalVar"` is not a valid `maeGetSetup` type in IC23.1 ISR16. Do not use it as a variable-discovery API. Use `asiGetDesignVarList(asiGetCurrentSession())` to read design variables; use `maeGetVar` / `maeSetVar` for one named variable. In IC23.1, `maeGetSetup` supports the types reported by its error message, including `"tests"`, `"corners"`, `"variables"`, and `"parameters"`.
 
+### `MaestroRunRefused` / an error with `metadata["maestro_run_guard"]`
+The Maestro run guard did not send a `maeRunSimulation` request: a background-session run,
+a runaway logging helper, or (with `VB_MAESTRO_GUARD=strict`) another run in progress. The
+message names the cause; see "Run guard" in [simulation-flow.md](simulation-flow.md).
+
+### `LoggingService<N>.log` grows by GBs per hour
+A `maeLoggingservice` started with `"dbBasePath": ""` and loops on "Logging Service process
+exits". It does no work: `kill -9 <pid>` (SIGTERM is ignored), then truncate the log to free
+the space. Both touch a live Virtuoso's processes, so leave them to the user.
+
 ### Global vs test-level variables
 `maeSetVar("f" "1G")` sets a **global** variable. To set a test-level variable:
 ```python

@@ -170,6 +170,30 @@ Purging cellviews, deleting lock files or closing every session is a separate
 maintenance operation requiring evidence that no active run owns them and
 explicit authorization for the entire affected scope.
 
+## Run guard
+
+`execute_skill` checks every request that calls `maeRunSimulation` before
+sending it, so the rules hold for the Python helpers and for raw
+`virtuoso-bridge eval` alike. The guard sends no SKILL of its own. A refused
+request is not sent: it returns an error with `metadata["maestro_run_guard"]`
+and `request_sent=False`, and `client.maestro.run_simulation` raises
+`MaestroRunRefused`.
+
+| `VB_MAESTRO_GUARD` | Refused |
+|---|---|
+| `on` (default) | `maeOpenSetup` and `maeRunSimulation` in one request (a background-session run); any run while one of the user's Maestro logging helpers on the GUI host is runaway |
+| `strict` | as `on`, plus any run while another of the user's Maestro runs on the GUI host is in progress (a `spectreMonitor` exists) |
+| `off` | nothing |
+
+A runaway logging helper is a `maeLoggingservice` that started without a
+results path (`"dbBasePath": ""` at the top of its `LoggingService<N>.log`)
+and loops on "Logging Service process exits", writing several MB/s until the
+disk fills. It was seen after background-session runs of newly copied Maestro
+views, started minutes apart. `run_and_wait` checks for such helpers after
+every run and logs an error naming the helper and its log. The remedy,
+`kill -9 <pid>` (SIGTERM is ignored) and truncating the log, touches a live
+Virtuoso's processes and is left to the user.
+
 ## Common pitfalls
 
 | Pitfall | Symptom | Fix |
