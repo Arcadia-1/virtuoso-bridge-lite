@@ -581,7 +581,7 @@ def test_lifecycle_escapes_skill_strings_across_session_operations(monkeypatch) 
     client_gui = _Client("window:5")
     monkeypatch.setattr(lifecycle, "_close_background_sessions", lambda client: [])
     monkeypatch.setattr(lifecycle, "_get_session_windows", lambda client: [])
-    monkeypatch.setattr(lifecycle, "_find_session_for_cell", lambda client, l, c: "fnxSession5")
+    monkeypatch.setattr(lifecycle, "_find_session_for_cell", lambda client, l, c, v="maestro": "fnxSession5")
     assert lifecycle.open_gui_session(client_gui, 'lib"\\a', 'cell"\\b') == "fnxSession5"
     assert 'deOpenCellView("lib\\"\\\\a" "cell\\"\\\\b" "maestro" "maestro" nil "a")' in client_gui.calls[0][0]
 

@@ -203,7 +203,8 @@ def _send_x11_alt_n(runner, *, pid: int | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 def _purge_maestro_cellviews(client: VirtuosoClient, *, timeout: int = 60) -> None:
-    """Purge all maestro cellviews from Virtuoso's virtual memory.
+    """Purge every Maestro setup cellview (view type "maestro", whatever the
+    view is named) from Virtuoso's virtual memory.
 
     After hiCloseWindow + maeCloseSession, the cellview may still be
     cached in memory with an internal edit lock. dbPurge forces it out,
@@ -211,7 +212,7 @@ def _purge_maestro_cellviews(client: VirtuosoClient, *, timeout: int = 60) -> No
     """
     client.execute_skill('''
 foreach(cv dbGetOpenCellViews()
-  when(cv~>viewName == "maestro"
+  when(cv~>cellViewType == "maestro" || cv~>viewName == "maestro"
     errset(dbPurge(cv))))
 ''', timeout=timeout)
 
@@ -294,12 +295,22 @@ def _close_background_sessions(client: VirtuosoClient) -> list[str]:
 # Background session (read/write config only)
 # ---------------------------------------------------------------------------
 
-def open_session(client: VirtuosoClient, lib: str, cell: str) -> str:
-    """Open maestro in background via maeOpenSetup. Returns session string."""
+def open_session(client: VirtuosoClient, lib: str, cell: str, mode: str = "a",
+                 *, view: str = "maestro") -> str:
+    """Open Maestro in background via ``maeOpenSetup``. Returns session string.
+
+    ``view`` names the setup view (a cell may hold several). ``mode="r"``
+    permits readback while another ADE window holds the cellview in editable
+    mode, instead of competing for the edit lock.
+    """
+    if mode not in {"a", "r"}:
+        raise ValueError("Maestro session mode must be 'a' or 'r'")
     escaped_lib = escape_skill_string(lib)
     escaped_cell = escape_skill_string(cell)
+    escaped_view = escape_skill_string(view)
+    mode_arg = ' ?mode "r"' if mode == "r" else ""
     r = client.execute_skill(
-        f'let((session) session = maeOpenSetup("{escaped_lib}" "{escaped_cell}" "maestro") '
+        f'let((session) session = maeOpenSetup("{escaped_lib}" "{escaped_cell}" "{escaped_view}"{mode_arg}) '
         f'printf("[%s maeOpenSetup] %s/%s  session=%s\\n" nth(2 parseString(getCurrentTime())) '
         f'"{escaped_lib}" "{escaped_cell}" session) '
         f'session)')
@@ -362,8 +373,8 @@ let((result)
     return None
 
 
-def _find_session_for_cell(client: VirtuosoClient, lib: str, cell: str
-                           ) -> str | None:
+def _find_session_for_cell(client: VirtuosoClient, lib: str, cell: str,
+                           view: str = "maestro") -> str | None:
     """Return the GUI session string whose ADE window is for ``lib``/``cell``.
 
     Unlike :func:`find_open_session`, this does not require the maestro
@@ -375,10 +386,10 @@ def _find_session_for_cell(client: VirtuosoClient, lib: str, cell: str
     """
     matches = [
         w for w in _get_session_windows(client)
-        if w["lib"] == lib and w["cell"] == cell and w["view"] == "maestro"
+        if w["lib"] == lib and w["cell"] == cell and w["view"] == view
     ]
     if len(matches) > 1:
-        raise RuntimeError(f"More than one ADE window matches {lib}/{cell}/maestro.")
+        raise RuntimeError(f"More than one ADE window matches {lib}/{cell}/{view}.")
     return matches[0]["session"] if matches else None
 
 
@@ -387,7 +398,7 @@ def _find_session_for_cell(client: VirtuosoClient, lib: str, cell: str
 # ---------------------------------------------------------------------------
 
 def open_gui_session(client: VirtuosoClient, lib: str, cell: str,
-                     *, timeout: int = 60) -> str:
+                     *, timeout: int = 60, view: str = "maestro") -> str:
     """Open maestro in GUI mode, ready for simulation. Returns session string.
 
     Handles all edge cases safely:
@@ -425,12 +436,12 @@ def open_gui_session(client: VirtuosoClient, lib: str, cell: str,
 
     matching_editable = [
         w for w in windows
-        if w["lib"] == lib and w["cell"] == cell and w["view"] == "maestro"
+        if w["lib"] == lib and w["cell"] == cell and w["view"] == view
         and w["mode"] == "editing"
     ]
     if len(matching_editable) > 1:
         raise RuntimeError(
-            f"More than one editable ADE window matches {lib}/{cell}/maestro."
+            f"More than one editable ADE window matches {lib}/{cell}/{view}."
         )
     if matching_editable:
         # Already editable for our cell — reuse without disturbing other windows
@@ -446,7 +457,7 @@ def open_gui_session(client: VirtuosoClient, lib: str, cell: str,
 
     for w in windows:
         is_target = (
-            w["lib"] == lib and w["cell"] == cell and w["view"] == "maestro"
+            w["lib"] == lib and w["cell"] == cell and w["view"] == view
         )
         # Close windows that are:
         # - for a different cell (must release edit lock)
@@ -459,25 +470,26 @@ def open_gui_session(client: VirtuosoClient, lib: str, cell: str,
     # (no residual sessions), this opens Assembler by default.
     # Do NOT call maeOpenSetup afterwards — it creates a second
     # background session with its own lock, causing 8127 on next open.
-    logger.info("Opening GUI (editable): %s/%s/maestro", lib, cell)
+    logger.info("Opening GUI (editable): %s/%s/%s", lib, cell, view)
     escaped_lib = escape_skill_string(lib)
     escaped_cell = escape_skill_string(cell)
+    escaped_view = escape_skill_string(view)
     r = client.execute_skill(
-        f'deOpenCellView("{escaped_lib}" "{escaped_cell}" "maestro" "maestro" nil "a")',
+        f'deOpenCellView("{escaped_lib}" "{escaped_cell}" "{escaped_view}" "maestro" nil "a")',
         timeout=timeout)
     if r.errors or not r.output or r.output.strip() in ("nil", ""):
-        raise RuntimeError(f"deOpenCellView failed for {lib}/{cell}/maestro: {r.errors}")
+        raise RuntimeError(f"deOpenCellView failed for {lib}/{cell}/{view}: {r.errors}")
 
     # Find the new session by matching the cell we just opened.  Do not
     # use find_open_session here — it filters on maeGetSetup, so a fresh
     # / empty maestro (no tests yet) is invisible to it and would surface
     # as a misleading "No session found after opening GUI".
-    session = _find_session_for_cell(client, lib, cell)
+    session = _find_session_for_cell(client, lib, cell, view)
     if not session:
         raise RuntimeError(
             f"No ADE window for {lib}/{cell} after deOpenCellView — "
             "the call returned but no matching window appeared; check "
-            f"that {cell!r} actually has a 'maestro' view in library {lib!r}")
+            f"that {cell!r} actually has a {view!r} view in library {lib!r}")
     logger.info("Opened GUI session: %s", session)
     return session
 

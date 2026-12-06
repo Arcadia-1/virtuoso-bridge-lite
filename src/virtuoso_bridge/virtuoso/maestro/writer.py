@@ -989,12 +989,12 @@ def migrate_adexl_to_maestro(client: VirtuosoClient, lib: str, cell: str,
 # ---------------------------------------------------------------------------
 
 def save_setup(client: VirtuosoClient, lib: str, cell: str, *,
-               session: str = "") -> str:
-    """maeSaveSetup — save the maestro setup to disk."""
+               session: str = "", view: str = "maestro") -> str:
+    """maeSaveSetup — save the Maestro setup view *view* to disk."""
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
     return _q(client,
         f'maeSaveSetup(?lib "{escape_skill_string(lib)}" '
-        f'?cell "{escape_skill_string(cell)}" ?view "maestro"{s})')
+        f'?cell "{escape_skill_string(cell)}" ?view "{escape_skill_string(view)}"{s})')
 
 
 # ---------------------------------------------------------------------------
@@ -1002,8 +1002,8 @@ def save_setup(client: VirtuosoClient, lib: str, cell: str, *,
 # ---------------------------------------------------------------------------
 
 def open_maestro_gui_with_history(client: VirtuosoClient, lib: str, cell: str,
-                                  *, history: str = "") -> str:
-    """Open Maestro GUI window and display a simulation history.
+                                  *, history: str = "", view: str = "maestro") -> str:
+    """Open the Maestro setup view *view* in a GUI window and display a simulation history.
 
     If history is not given, auto-detects the latest from asiGetResultsDir.
 
@@ -1022,7 +1022,7 @@ def open_maestro_gui_with_history(client: VirtuosoClient, lib: str, cell: str,
     if not history:
         r = client.execute_skill('asiGetResultsDir(asiGetCurrentSession())')
         rd = (r.output or "").strip('"')
-        m = re.search(r'/maestro/results/maestro/([^/]+)/', rd)
+        m = re.search(r'/results/maestro/([^/]+)/', rd)
         if not m:
             raise RuntimeError("No simulation history found")
         history = m.group(1)
@@ -1030,9 +1030,10 @@ def open_maestro_gui_with_history(client: VirtuosoClient, lib: str, cell: str,
     elib = escape_skill_string(lib)
     ecell = escape_skill_string(cell)
     ehistory = escape_skill_string(history)
-    _q(client, f'deOpenCellView("{elib}" "{ecell}" "maestro" "maestro" nil "r")')
+    eview = escape_skill_string(view)
+    _q(client, f'deOpenCellView("{elib}" "{ecell}" "{eview}" "maestro" nil "r")')
     _q(client, 'maeMakeEditable()')
     _q(client, f'maeRestoreHistory("{ehistory}")')
-    _q(client, f'maeSaveSetup(?lib "{elib}" ?cell "{ecell}" ?view "maestro")')
+    _q(client, f'maeSaveSetup(?lib "{elib}" ?cell "{ecell}" ?view "{eview}")')
 
     return history
