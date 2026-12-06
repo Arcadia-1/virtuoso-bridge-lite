@@ -137,6 +137,11 @@ Key points:
 - Outputs Spectre format (not CDL)
 - Complete and correct — includes subcircuit hierarchy, model includes, simulator options
 - `auCdl` export via `si -batch` does **not work** reliably outside Virtuoso (missing SKILL callbacks)
+- The netlister runs inside the GUI Virtuoso; netlisting a hierarchy with unsaved edits open
+  can abort the whole session. `client.schematic.export_netlist(...)` and
+  `client.maestro.create_netlist_for_corner(...)` refuse while any open cellview has unsaved
+  edits when called with `refuse_unsaved=True` or with `VB_REFUSE_UNSAVED_NETLIST=1` set
+  (off by default); the error names the cellviews. Save them first.
 
 ## Direct Schematic Read → Netlist
 
