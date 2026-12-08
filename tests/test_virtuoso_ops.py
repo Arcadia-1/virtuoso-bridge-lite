@@ -25,7 +25,8 @@ def test_default_view_type_for_common_cellviews() -> None:
 def test_open_window_uses_symbol_view_type_by_default() -> None:
     skill = open_window("demoLib", "nand2", view="symbol")
 
-    assert '?view "symbol" ?viewType "schematicSymbol" ?mode "a"' in skill
+    assert '?view "symbol" ?viewType "schematicSymbol" ' in skill
+    assert '?mode if(held if(held == "r" "r" "a") "a")' in skill
 
 
 def test_open_cell_view_uses_symbol_view_type_by_default() -> None:
@@ -43,7 +44,7 @@ def test_open_cell_view_defaults_to_safe_append_mode() -> None:
 def test_open_window_uses_maestro_view_type_by_default() -> None:
     skill = open_window("demoLib", "nand2", view="maestro")
 
-    assert '?view "maestro" ?viewType "maestro" ?mode "a"' in skill
+    assert '?view "maestro" ?viewType "maestro" ' in skill
 
 
 def test_open_cell_view_uses_maestro_view_type_by_default() -> None:
@@ -126,7 +127,7 @@ def test_escape_skill_string_escapes_newlines_and_carriage_returns() -> None:
 
 def test_open_window_shows_layout_hierarchy_only_in_a_window_it_opens() -> None:
     skill = open_window("demoLib", "nand2", view="layout")
-    reuse, _, opened = skill.partition("else window = geOpen(")
+    reuse, _, opened = skill.partition("else let((held)")
     # Shift+F (full depth) instead of empty instance boxes; a reused window
     # belongs to whoever opened it and keeps its own display.
     assert "stopLevel" not in reuse and "leSetStopLevelToMaxHierDepth" not in reuse
@@ -206,3 +207,11 @@ def test_layout_delete_cell_checks_dd_delete_obj_return_value() -> None:
         'else sprintf(nil "ERROR: failed to delete: %s/%s" "demoLib" "nand2")) '
         'else sprintf(nil "ERROR: cell not found: %s/%s" "demoLib" "nand2"))'
     ) in skill
+
+
+def test_open_window_keeps_the_in_memory_mode() -> None:
+    # A view already open elsewhere is reopened in its mode (no "Change Edit Mode" dialog).
+    skill = open_window("demoLib", "nand2", view="layout", mode="r")
+
+    assert "dbGetOpenCellViews()" in skill
+    assert '?mode if(held if(held == "r" "r" "a") "r")' in skill
