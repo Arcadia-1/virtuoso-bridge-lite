@@ -639,8 +639,10 @@ def test_run_and_wait_polls_gui_runner_on_split_host(monkeypatch) -> None:
 
     assert (history, status) == ('"Interactive.5"', "done")
     assert daemon_commands == []
-    assert gui_commands == [
+    assert gui_commands[:3] == [
         "rm -f /tmp/vb_sim_done_cafebabe",
         "cat /tmp/vb_sim_done_cafebabe 2>/dev/null",
         "rm -f /tmp/vb_sim_done_cafebabe",
     ]
+    # The run guard's logging-helper check runs on the GUI host after the run.
+    assert len(gui_commands) == 4 and "aeLoggingservice" in gui_commands[3]
