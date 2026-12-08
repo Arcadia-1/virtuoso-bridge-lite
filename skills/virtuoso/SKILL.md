@@ -9,6 +9,17 @@ Use the existing bridge for live Cadence operations. Python runs on the client;
 SKILL runs in the selected Virtuoso process. Local mode needs no SSH.
 Spectre execution is independent of this connection.
 
+## Other skills in this repo
+
+| Work | Skill |
+| --- | --- |
+| Run Spectre from a netlist outside the GUI, parse PSF, run parallel jobs | [spectre](../spectre/SKILL.md) |
+| Clean up and curate a Spectre/SPICE netlist for review or reuse | [netlist](../netlist/SKILL.md) |
+| Optimize, size or sweep design parameters to meet specs | [optimizer](../optimizer/SKILL.md) |
+
+Links are relative to this skill's real directory; resolve a symlinked install
+(`realpath`) before following them.
+
 ## Choose the smallest interface
 
 - One-off SKILL: `virtuoso-bridge eval 'EXPR'`, `eval --stdin`, or `load FILE.il`.
