@@ -235,3 +235,41 @@ def test_track_traffic_main_preserves_old_history_on_valid_merge(tmp_path, monke
         "2026-01-01": {"count": 20, "uniques": 8},
         "2026-02-01": {"count": 7, "uniques": 4},
     }
+    views_svg = (stats_dir / "views-chart.svg").read_text(encoding="utf-8")
+    clones_svg = (stats_dir / "clones-chart.svg").read_text(encoding="utf-8")
+    readme_md = (stats_dir / "README.md").read_text(encoding="utf-8")
+    assert views_svg.startswith("<svg ") and "27 total" in views_svg
+    assert clones_svg.startswith("<svg ") and "13 total" in clones_svg
+    assert "![Daily GitHub views](./views-chart.svg)" in readme_md
+    assert "![Daily GitHub clones](./clones-chart.svg)" in readme_md
+
+
+@pytest.mark.parametrize(
+    "series",
+    [
+        {},
+        {"2026-01-01": {"count": 0, "uniques": 0}},
+        {"2026-01-01": {"count": 12, "uniques": 5}},
+        {
+            "2026-01-01": {"count": 1200, "uniques": 300},
+            "2026-01-02": {"count": 450, "uniques": 110},
+            "2026-01-03": {"count": 880, "uniques": 220},
+        },
+    ],
+)
+def test_render_chart_svg_handles_empty_single_and_multi_day_series(series):
+    svg = traffic._render_chart_svg(
+        series,
+        title="Arcadia-1/virtuoso-bridge-lite — Daily Views",
+        count_label="Daily views (PV)",
+        unique_label="Unique visitors",
+        accent_light="#1d4fd7",
+        accent_dark="#7aa2ff",
+    )
+    assert svg.startswith("<svg ")
+    assert svg.endswith("</svg>\n")
+    assert "prefers-color-scheme: dark" in svg
+    if not series:
+        assert "No traffic data recorded yet" in svg
+    else:
+        assert "total" in svg

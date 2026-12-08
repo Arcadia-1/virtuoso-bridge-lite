@@ -35,6 +35,8 @@ html.light .analytics-loading {
   --analytics-muted: #aeb8ca;
   --analytics-accent: #a8c2ff;
   --analytics-accent-soft: #243352;
+  --analytics-ma: #2dd4bf;
+  --analytics-unique: #f59e0b;
   --analytics-bg: #10161f;
   --analytics-bg-band: #1a222f;
   --analytics-line: #3a465a;
@@ -79,6 +81,8 @@ html.light .analytics-shell {
   --analytics-muted: #68738a;
   --analytics-accent: #1d4fd7;
   --analytics-accent-soft: #eef3fd;
+  --analytics-ma: #0f766e;
+  --analytics-unique: #b45309;
   --analytics-bg: #ffffff;
   --analytics-bg-band: #f5f7fa;
   --analytics-line: #e3e8ef;
@@ -378,6 +382,12 @@ html.light .analytics-range-input {
   transform: none;
 }
 
+.analytics-range-reset.is-active {
+  border-color: var(--analytics-accent);
+  background: var(--analytics-accent-soft);
+  color: var(--analytics-ink);
+}
+
 .analytics-range-hint {
   align-self: center;
   margin-left: auto;
@@ -440,6 +450,128 @@ html.light .analytics-range-input {
   fill: var(--analytics-muted);
   font-family: var(--font-mono);
   font-size: 11px;
+}
+
+.analytics-chart-grid {
+  stroke: var(--analytics-line);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.analytics-github-link {
+  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  color: var(--analytics-ink-soft);
+  text-decoration: none;
+}
+
+.analytics-github-link:hover {
+  color: var(--analytics-ink);
+  text-decoration: underline;
+}
+
+.analytics-github-sub {
+  margin: -0.45rem 0 1rem;
+  color: var(--analytics-muted);
+  font-size: 0.84rem;
+}
+
+.analytics-github-metrics {
+  margin-bottom: 1.15rem;
+}
+
+.analytics-github-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+  margin-bottom: 0.85rem;
+}
+
+.analytics-github-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.analytics-github-readout {
+  margin-left: auto;
+  color: var(--analytics-muted);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-github-legend {
+  margin-top: 0.65rem;
+}
+
+.analytics-swatch--gh-daily {
+  background: var(--analytics-accent);
+}
+
+.analytics-swatch--gh-ma {
+  background: var(--analytics-ma);
+}
+
+.analytics-swatch--gh-unique {
+  background: var(--analytics-unique);
+}
+
+.analytics-gh-area {
+  fill: var(--analytics-accent);
+  opacity: 0.14;
+}
+
+.analytics-gh-line-daily {
+  fill: none;
+  stroke: var(--analytics-accent);
+  stroke-width: 1.5;
+  stroke-opacity: 0.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.analytics-gh-line-ma {
+  fill: none;
+  stroke: var(--analytics-ma);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.analytics-gh-line-unique {
+  fill: none;
+  stroke: var(--analytics-unique);
+  stroke-width: 1.6;
+  stroke-opacity: 0.9;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.analytics-gh-crosshair {
+  stroke: var(--analytics-ink);
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.analytics-gh-dot-daily {
+  fill: var(--analytics-accent);
+  stroke: var(--analytics-bg);
+  stroke-width: 1.5;
+}
+
+.analytics-gh-dot-ma {
+  fill: var(--analytics-ma);
+  stroke: var(--analytics-bg);
+  stroke-width: 1.5;
+}
+
+.analytics-gh-dot-unique {
+  fill: var(--analytics-unique);
+  stroke: var(--analytics-bg);
+  stroke-width: 1.5;
 }
 
 .analytics-map-frame {

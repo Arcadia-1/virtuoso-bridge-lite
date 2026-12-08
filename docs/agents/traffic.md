@@ -5,7 +5,9 @@ of traffic data. Aim for at most 10 days between authorized updates; missing
 days outside that window cannot be reconstructed.
 
 `scripts/track_traffic.py` merges the rolling API window into
-`stats/clones.json` and `stats/views.json`. Use a real authenticated user token
+`stats/clones.json` and `stats/views.json`, and regenerates
+`stats/views-chart.svg`, `stats/clones-chart.svg`, `stats/README.md`, and the
+two badge JSON files. Use a real authenticated user token
 from `gh`: an Actions `GITHUB_TOKEN` cannot access these traffic endpoints.
 Keep credentials out of output, commits and documentation.
 

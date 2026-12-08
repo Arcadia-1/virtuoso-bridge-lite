@@ -2,9 +2,9 @@ name: Deploy Website
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "website/**", ".github/workflows/deploy-site.yml"]
+    paths: ["docs/**", "website/**", "stats/**", ".github/workflows/deploy-site.yml"]
   pull_request:
-    paths: ["docs/**", "website/**", ".github/workflows/deploy-site.yml"]
+    paths: ["docs/**", "website/**", "stats/**", ".github/workflows/deploy-site.yml"]
   workflow_dispatch:
 permissions:
   contents: read

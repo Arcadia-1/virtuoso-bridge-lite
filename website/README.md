@@ -77,7 +77,10 @@ This is a new, independent deployment, not a migration of Canvas's data:
 - First-party cookies: `vb_vid`, `vb_optout`; retired cookie: `vb_sid`
 - API: `/api/track`, `/api/stats`, `/api/analytics`, `/api/track/load`,
   `/api/track/opt-out`
-- Dashboard: `/analytics/`, noindex and excluded from sitemap.
+- Dashboard: `/analytics/`, noindex and excluded from sitemap. Also bundles
+  the checked-in GitHub traffic archive (`stats/views.json` and
+  `stats/clones.json`) at build time into `/analytics/github-views.json` and
+  `/analytics/github-clones.json`.
 
 Visitor hashes and daily counts follow Canvas's retention and attribution
 rules. The one-year visitor cookie is not renewed. DNT, GPC and opt-out are

@@ -27,6 +27,12 @@ for (const name of [
     { recursive: true },
   );
 }
+for (const [src, dest] of [
+  ["../stats/views.json", "analytics/github-views.json"],
+  ["../stats/clones.json", "analytics/github-clones.json"],
+]) {
+  await cp(new URL(src, import.meta.url), new URL(dest, destination));
+}
 await build({
   entryPoints: [
     fileURLToPath(new URL("./analytics/main.tsx", import.meta.url)),

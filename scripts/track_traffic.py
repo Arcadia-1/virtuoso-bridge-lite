@@ -14,14 +14,18 @@ Inputs (env vars):
     REPO       Repo name,  e.g. "virtuoso-bridge-lite"
 
 Outputs (written under stats/):
-    clones.json   {"<YYYY-MM-DD>": {"count": N, "uniques": K}, ...}
-    views.json    same shape
-    README.md     human-readable last-30-days summary, regenerated each run
+    clones.json       {"<YYYY-MM-DD>": {"count": N, "uniques": K}, ...}
+    views.json        same shape
+    clones-chart.svg  full-history daily clones + 7-day average + uniques SVG
+    views-chart.svg   full-history daily views + 7-day average + uniques SVG
+    README.md         human-readable summary with charts and last-30-days tables
 """
 
 from __future__ import annotations
 
+import html
 import json
+import math
 import os
 import sys
 import urllib.request
@@ -94,6 +98,203 @@ def _merge(history: dict, payload: dict) -> dict:
     return history
 
 
+def _nice_ceiling(value: float) -> float:
+    """Round a positive chart maximum up to a clean axis ceiling."""
+    if value <= 0:
+        return 1.0
+    power = 10.0 ** math.floor(math.log10(value))
+    norm = value / power
+    for mult in (1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0):
+        if norm <= mult:
+            return mult * power
+    return 10.0 * power
+
+
+def _format_axis_tick(value: float) -> str:
+    if value >= 1000:
+        scaled = value / 1000.0
+        return f"{scaled:.0f}k" if abs(scaled - round(scaled)) < 1e-6 else f"{scaled:.1f}k"
+    return str(int(round(value)))
+
+
+def _svg_polyline(points: list[tuple[float, float]]) -> str:
+    return " ".join(
+        f"{'M' if idx == 0 else 'L'}{x:.1f},{y:.1f}"
+        for idx, (x, y) in enumerate(points)
+    )
+
+
+def _render_chart_svg(
+    series: dict[str, dict[str, int]],
+    *,
+    title: str,
+    count_label: str,
+    unique_label: str,
+    accent_light: str,
+    accent_dark: str,
+) -> str:
+    """Render a self-contained light/dark SVG curve for a daily traffic series."""
+    width = 860
+    height = 290
+    pad_l = 54
+    pad_r = 22
+    pad_t = 52
+    pad_b = 46
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+
+    rows = sorted(series.items())
+    total_count = sum(v["count"] for _, v in rows)
+
+    if rows:
+        span = f"{rows[0][0]} to {rows[-1][0]}"
+        subtitle = f"{total_count:,} total · {len(rows)} day(s) · {span}"
+    else:
+        subtitle = "No data yet"
+
+    styles = f"""
+    <style>
+      .bg {{ fill: #ffffff; stroke: #e3e8ef; }}
+      .ink {{ fill: #131c28; }}
+      .muted {{ fill: #68738a; }}
+      .grid {{ stroke: #e3e8ef; }}
+      .axis {{ stroke: #cbd3dd; }}
+      .line-daily {{ stroke: {accent_light}; }}
+      .area-daily {{ fill: {accent_light}; }}
+      .line-ma {{ stroke: #0f766e; }}
+      .line-unique {{ stroke: #b45309; }}
+      @media (prefers-color-scheme: dark) {{
+        .bg {{ fill: #0d1117; stroke: #30363d; }}
+        .ink {{ fill: #f0f6fc; }}
+        .muted {{ fill: #8b949e; }}
+        .grid {{ stroke: #21262d; }}
+        .axis {{ stroke: #30363d; }}
+        .line-daily {{ stroke: {accent_dark}; }}
+        .area-daily {{ fill: {accent_dark}; }}
+        .line-ma {{ stroke: #2dd4bf; }}
+        .line-unique {{ stroke: #f59e0b; }}
+      }}
+      text {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }}
+      .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }}
+    </style>"""
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{html.escape(title)}">',
+        styles,
+        f'  <rect class="bg" x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="10" />',
+        f'  <text class="ink" x="{pad_l}" y="24" font-size="14" font-weight="600">{html.escape(title)}</text>',
+        f'  <text class="muted mono" x="{width - pad_r}" y="24" text-anchor="end" font-size="11">{html.escape(subtitle)}</text>',
+    ]
+
+    if not rows:
+        parts.append(
+            f'  <text class="muted" x="{width / 2:.1f}" y="{pad_t + plot_h / 2:.1f}" text-anchor="middle" font-size="13">No traffic data recorded yet</text>'
+        )
+        parts.append("</svg>\n")
+        return "\n".join(parts)
+
+    counts = [v["count"] for _, v in rows]
+    uniques = [v["uniques"] for _, v in rows]
+    ma7 = [
+        sum(counts[max(0, i - 6) : i + 1]) / (i - max(0, i - 6) + 1)
+        for i in range(len(counts))
+    ]
+    max_y = _nice_ceiling(max(1, max(counts), max(uniques)))
+
+    def x_for(idx: int) -> float:
+        if len(rows) == 1:
+            return pad_l + plot_w / 2.0
+        return pad_l + (idx / (len(rows) - 1)) * plot_w
+
+    def y_for(val: float) -> float:
+        return pad_t + plot_h - (val / max_y) * plot_h
+
+    # Horizontal gridlines and Y ticks
+    ticks = 4
+    for t in range(ticks + 1):
+        val = (max_y / ticks) * t
+        y = y_for(val)
+        cls = "axis" if t == 0 else "grid"
+        dash = "" if t == 0 else ' stroke-dasharray="3 3"'
+        parts.append(
+            f'  <line class="{cls}" x1="{pad_l}" y1="{y:.1f}" x2="{width - pad_r}" y2="{y:.1f}"{dash} />'
+        )
+        parts.append(
+            f'  <text class="muted mono" x="{pad_l - 8}" y="{y + 4:.1f}" text-anchor="end" font-size="11">{_format_axis_tick(val)}</text>'
+        )
+
+    # X axis date ticks
+    tick_count = min(6, len(rows))
+    seen_indices: list[int] = []
+    for k in range(tick_count):
+        idx = round((k / max(1, tick_count - 1)) * (len(rows) - 1)) if tick_count > 1 else 0
+        if idx not in seen_indices:
+            seen_indices.append(idx)
+    for k, idx in enumerate(seen_indices):
+        x = x_for(idx)
+        if len(seen_indices) == 1:
+            anchor = "middle"
+        elif k == 0:
+            anchor = "start"
+        elif k == len(seen_indices) - 1:
+            anchor = "end"
+        else:
+            anchor = "middle"
+        parts.append(
+            f'  <text class="muted mono" x="{x:.1f}" y="{pad_t + plot_h + 17:.1f}" text-anchor="{anchor}" font-size="11">{html.escape(rows[idx][0])}</text>'
+        )
+
+    daily_pts = [(x_for(i), y_for(v)) for i, v in enumerate(counts)]
+    ma_pts = [(x_for(i), y_for(v)) for i, v in enumerate(ma7)]
+    uniq_pts = [(x_for(i), y_for(v)) for i, v in enumerate(uniques)]
+
+    if len(rows) == 1:
+        x0, y_c = daily_pts[0]
+        _, y_u = uniq_pts[0]
+        parts.append(f'  <circle class="area-daily" cx="{x0:.1f}" cy="{y_c:.1f}" r="4" />')
+        parts.append(f'  <circle class="line-unique" cx="{x0:.1f}" cy="{y_u:.1f}" r="3.5" fill="none" stroke-width="2" />')
+    else:
+        daily_path = _svg_polyline(daily_pts)
+        area_path = (
+            f"{daily_path} L{daily_pts[-1][0]:.1f},{pad_t + plot_h:.1f} "
+            f"L{daily_pts[0][0]:.1f},{pad_t + plot_h:.1f} Z"
+        )
+        parts.append(f'  <path class="area-daily" d="{area_path}" fill-opacity="0.14" />')
+        parts.append(
+            f'  <path class="line-daily" d="{daily_path}" fill="none" stroke-width="1.4" stroke-opacity="0.6" stroke-linejoin="round" stroke-linecap="round" />'
+        )
+        parts.append(
+            f'  <path class="line-unique" d="{_svg_polyline(uniq_pts)}" fill="none" stroke-width="1.6" stroke-opacity="0.9" stroke-linejoin="round" stroke-linecap="round" />'
+        )
+        parts.append(
+            f'  <path class="line-ma" d="{_svg_polyline(ma_pts)}" fill="none" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />'
+        )
+
+    # Bottom legend
+    leg_y = height - 10
+    parts.append(
+        f'  <line class="line-daily" x1="{pad_l}" y1="{leg_y - 4}" x2="{pad_l + 14}" y2="{leg_y - 4}" stroke-width="2" />'
+    )
+    parts.append(
+        f'  <text class="muted" x="{pad_l + 20}" y="{leg_y}" font-size="11">{html.escape(count_label)}</text>'
+    )
+    parts.append(
+        f'  <line class="line-ma" x1="{pad_l + 130}" y1="{leg_y - 4}" x2="{pad_l + 144}" y2="{leg_y - 4}" stroke-width="2.2" />'
+    )
+    parts.append(
+        f'  <text class="muted" x="{pad_l + 150}" y="{leg_y}" font-size="11">7-day moving avg</text>'
+    )
+    parts.append(
+        f'  <line class="line-unique" x1="{pad_l + 275}" y1="{leg_y - 4}" x2="{pad_l + 289}" y2="{leg_y - 4}" stroke-width="1.8" />'
+    )
+    parts.append(
+        f'  <text class="muted" x="{pad_l + 295}" y="{leg_y}" font-size="11">{html.escape(unique_label)} (daily, not summed)</text>'
+    )
+
+    parts.append("</svg>\n")
+    return "\n".join(parts)
+
+
 def _render_readme(
     clones: dict[str, dict[str, int]],
     views: dict[str, dict[str, int]],
@@ -145,6 +346,12 @@ def _render_readme(
         "times, over-stating the real distinct-cloner population that",
         "GitHub itself reports as a 14-day rolling set._",
         "",
+        "## History curves",
+        "",
+        "![Daily GitHub views](./views-chart.svg)",
+        "",
+        "![Daily GitHub clones](./clones-chart.svg)",
+        "",
         _table(last30_clones, "Last 30 days — Clones"),
         "",
         _table(last30_views, "Last 30 days — Views"),
@@ -190,6 +397,29 @@ def main() -> int:
 
     _save_history(clones_path, clones)
     _save_history(views_path, views)
+
+    (STATS_DIR / "views-chart.svg").write_text(
+        _render_chart_svg(
+            views,
+            title=f"{owner}/{repo} — Daily Views",
+            count_label="Daily views (PV)",
+            unique_label="Unique visitors",
+            accent_light="#1d4fd7",
+            accent_dark="#7aa2ff",
+        ),
+        encoding="utf-8",
+    )
+    (STATS_DIR / "clones-chart.svg").write_text(
+        _render_chart_svg(
+            clones,
+            title=f"{owner}/{repo} — Daily Clones",
+            count_label="Daily clones",
+            unique_label="Unique cloners",
+            accent_light="#4f46e5",
+            accent_dark="#a5b4fc",
+        ),
+        encoding="utf-8",
+    )
 
     (STATS_DIR / "README.md").write_text(
         _render_readme(clones, views, owner, repo),

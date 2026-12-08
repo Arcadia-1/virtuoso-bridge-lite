@@ -1,4 +1,12 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  buildGithubTrafficSummary,
+  sliceGithubTrafficDays,
+  type GithubRangeOption,
+  type GithubTrafficDay,
+  type GithubTrafficMap,
+  type GithubTrafficSummary,
+} from "./githubTraffic";
 import land from "./land-110m.json";
 import {
   landPathsForWorld,
@@ -105,6 +113,9 @@ function rowMetrics(row: BreakdownRow): BreakdownTotal {
 export function AnalyticsPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState(false);
+  const [githubTraffic, setGithubTraffic] =
+    useState<GithubTrafficSummary | null>(null);
+  const [githubError, setGithubError] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [theme, setTheme] = useState<"dark" | "light">(() =>
@@ -159,6 +170,31 @@ export function AnalyticsPage() {
       .catch((reason: unknown) => {
         if (!(reason instanceof DOMException && reason.name === "AbortError"))
           setError(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const readJson = async (url: string): Promise<GithubTrafficMap> => {
+      const response = await fetch(url, {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return (await response.json()) as GithubTrafficMap;
+    };
+    void Promise.all([
+      readJson("/analytics/github-views.json"),
+      readJson("/analytics/github-clones.json"),
+    ])
+      .then(([viewsMap, clonesMap]) => {
+        setGithubTraffic(buildGithubTrafficSummary(viewsMap, clonesMap));
+      })
+      .catch((reason: unknown) => {
+        if (!(reason instanceof DOMException && reason.name === "AbortError"))
+          setGithubError(true);
       });
     return () => controller.abort();
   }, []);
@@ -331,6 +367,8 @@ export function AnalyticsPage() {
             </form>
             <DailyChart days={visibleDays} />
           </section>
+
+          <GithubTrafficSection summary={githubTraffic} error={githubError} />
 
           <div className="analytics-cols">
             <section
@@ -877,6 +915,498 @@ function SunIcon() {
     >
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </svg>
+  );
+}
+
+type GithubChartMode = "views" | "clones" | "cumulative";
+
+function niceCeiling(value: number): number {
+  if (value <= 0) return 1;
+  const power = Math.pow(10, Math.floor(Math.log10(value)));
+  const norm = value / power;
+  for (const mult of [1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
+    if (norm <= mult) return mult * power;
+  }
+  return 10 * power;
+}
+
+function formatAxisCompact(value: number): string {
+  if (value >= 1000) {
+    const scaled = value / 1000;
+    return Math.abs(scaled - Math.round(scaled)) < 1e-6
+      ? `${Math.round(scaled)}k`
+      : `${scaled.toFixed(1)}k`;
+  }
+  return String(Math.round(value));
+}
+
+function polylinePath(points: readonly (readonly [number, number])[]): string {
+  return points
+    .map(
+      ([x, y], index) =>
+        `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`,
+    )
+    .join(" ");
+}
+
+function GithubTrafficSection({
+  summary,
+  error,
+}: {
+  summary: GithubTrafficSummary | null;
+  error: boolean;
+}) {
+  const [mode, setMode] = useState<GithubChartMode>("views");
+  const [range, setRange] = useState<GithubRangeOption>("all");
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+
+  const visibleDays = useMemo(
+    () => (summary ? sliceGithubTrafficDays(summary.days, range) : []),
+    [range, summary],
+  );
+
+  const latest = summary?.latest;
+  const spanNote =
+    summary && summary.days.length
+      ? `${summary.days.length} UTC days · ${summary.days[0]!.date} – ${summary.days[summary.days.length - 1]!.date}`
+      : "GitHub API archive";
+
+  const activeDay =
+    hoverIndex !== null && hoverIndex < visibleDays.length
+      ? visibleDays[hoverIndex]!
+      : null;
+
+  const readoutText = useMemo(() => {
+    if (!visibleDays.length) return "";
+    if (activeDay) {
+      if (mode === "views") {
+        const ratio =
+          activeDay.viewUniques > 0
+            ? (activeDay.views / activeDay.viewUniques).toFixed(2)
+            : "—";
+        return `${activeDay.date} · ${fmt.format(activeDay.views)} views · ${fmt.format(activeDay.viewUniques)} unique · ${ratio} PV/UV · 7d avg ${fmt.format(Math.round(activeDay.viewsMa7))}`;
+      }
+      if (mode === "clones") {
+        const ratio =
+          activeDay.cloneUniques > 0
+            ? (activeDay.clones / activeDay.cloneUniques).toFixed(2)
+            : "—";
+        return `${activeDay.date} · ${fmt.format(activeDay.clones)} clones · ${fmt.format(activeDay.cloneUniques)} unique · ${ratio}x · 7d avg ${fmt.format(Math.round(activeDay.clonesMa7))}`;
+      }
+      return `${activeDay.date} · ${fmt.format(activeDay.cumViews)} cumulative views · ${fmt.format(activeDay.cumClones)} cumulative clones`;
+    }
+    const start = visibleDays[0]!.date;
+    const end = visibleDays[visibleDays.length - 1]!.date;
+    if (mode === "views") {
+      const sum = visibleDays.reduce((acc, d) => acc + d.views, 0);
+      const peak = Math.max(...visibleDays.map((d) => d.views));
+      return `${start} – ${end} · ${fmt.format(sum)} views · peak ${fmt.format(peak)}/day`;
+    }
+    if (mode === "clones") {
+      const sum = visibleDays.reduce((acc, d) => acc + d.clones, 0);
+      const peak = Math.max(...visibleDays.map((d) => d.clones));
+      return `${start} – ${end} · ${fmt.format(sum)} clones · peak ${fmt.format(peak)}/day`;
+    }
+    const last = visibleDays[visibleDays.length - 1]!;
+    return `${start} – ${end} · ${fmt.format(last.cumViews)} views · ${fmt.format(last.cumClones)} clones`;
+  }, [activeDay, mode, visibleDays]);
+
+  return (
+    <section className="analytics-section" aria-labelledby="analytics-github-h">
+      <SectionHead
+        title="GitHub repository"
+        id="analytics-github-h"
+        meta={
+          <>
+            <a
+              className="analytics-github-link"
+              href="https://github.com/Arcadia-1/virtuoso-bridge-lite/tree/main/stats"
+              target="_blank"
+              rel="noopener"
+            >
+              stats archive ↗
+            </a>
+            <span className="analytics-aside" aria-hidden="true">
+              {visibleDays.length
+                ? `${visibleDays.length} days`
+                : "GitHub"}
+            </span>
+          </>
+        }
+      />
+
+      {error ? (
+        <p className="analytics-empty">GitHub traffic archive unavailable.</p>
+      ) : (
+        <>
+          <p className="analytics-github-sub">
+            {spanNote} · daily uniques are shown per day and never summed
+            across days.
+          </p>
+
+          <dl
+            className="analytics-metrics analytics-github-metrics"
+            aria-label="GitHub repository totals"
+          >
+            <Metric label="GitHub views (total)" value={summary?.totalViews} />
+            <Metric
+              label="GitHub clones (total)"
+              value={summary?.totalClones}
+            />
+            <div>
+              <dt>Latest views (unique)</dt>
+              <dd>
+                {latest
+                  ? `${fmt.format(latest.views)} (${fmt.format(latest.viewUniques)})`
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Latest clones (unique)</dt>
+              <dd>
+                {latest
+                  ? `${fmt.format(latest.clones)} (${fmt.format(latest.cloneUniques)})`
+                  : "—"}
+              </dd>
+            </div>
+          </dl>
+
+          <div className="analytics-github-controls">
+            <div
+              className="analytics-github-btn-group"
+              role="tablist"
+              aria-label="GitHub chart metric"
+            >
+              {(
+                [
+                  ["views", "Views"],
+                  ["clones", "Clones"],
+                  ["cumulative", "Cumulative"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === value}
+                  className={`analytics-range-reset${mode === value ? " is-active" : ""}`}
+                  onClick={() => {
+                    setMode(value);
+                    setHoverIndex(null);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              className="analytics-github-btn-group"
+              aria-label="GitHub chart range"
+            >
+              {(
+                [
+                  ["30", "30d"],
+                  ["90", "90d"],
+                  ["all", "All"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={range === value}
+                  className={`analytics-range-reset${range === value ? " is-active" : ""}`}
+                  onClick={() => {
+                    setRange(value);
+                    setHoverIndex(null);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <span className="analytics-github-readout">{readoutText}</span>
+          </div>
+
+          <GithubTrafficChart
+            days={visibleDays}
+            mode={mode}
+            hoverIndex={hoverIndex}
+            onHover={setHoverIndex}
+          />
+
+          <ul className="analytics-legend analytics-github-legend">
+            {mode === "cumulative" ? (
+              <>
+                <li>
+                  <span className="analytics-swatch analytics-swatch--gh-daily" />
+                  Cumulative views
+                </li>
+                <li>
+                  <span className="analytics-swatch analytics-swatch--gh-ma" />
+                  Cumulative clones
+                </li>
+              </>
+            ) : (
+              <>
+                <li>
+                  <span className="analytics-swatch analytics-swatch--gh-daily" />
+                  {mode === "views" ? "Daily views (PV)" : "Daily clones"}
+                </li>
+                <li>
+                  <span className="analytics-swatch analytics-swatch--gh-ma" />
+                  7-day moving average
+                </li>
+                <li>
+                  <span className="analytics-swatch analytics-swatch--gh-unique" />
+                  {mode === "views"
+                    ? "Daily unique visitors"
+                    : "Daily unique cloners"}
+                </li>
+              </>
+            )}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+function GithubTrafficChart({
+  days,
+  mode,
+  hoverIndex,
+  onHover,
+}: {
+  days: GithubTrafficDay[];
+  mode: GithubChartMode;
+  hoverIndex: number | null;
+  onHover: (index: number | null) => void;
+}) {
+  const width = 900;
+  const height = 240;
+  const padLeft = 46;
+  const padRight = 12;
+  const padTop = 16;
+  const padBottom = 26;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  if (!days.length) {
+    return (
+      <svg
+        className="analytics-chart"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="GitHub repository traffic curve"
+      >
+        <text
+          className="analytics-chart-tick"
+          x={width / 2}
+          y={height / 2}
+          textAnchor="middle"
+        >
+          Loading GitHub traffic…
+        </text>
+      </svg>
+    );
+  }
+
+  const maxY = niceCeiling(
+    mode === "views"
+      ? Math.max(1, ...days.map((d) => Math.max(d.views, d.viewUniques)))
+      : mode === "clones"
+        ? Math.max(1, ...days.map((d) => Math.max(d.clones, d.cloneUniques)))
+        : Math.max(1, ...days.map((d) => Math.max(d.cumViews, d.cumClones))),
+  );
+
+  const xFor = (idx: number) =>
+    padLeft +
+    (days.length <= 1 ? plotW / 2 : (idx / (days.length - 1)) * plotW);
+  const yFor = (val: number) => padTop + plotH - (val / maxY) * plotH;
+
+  const primaryPts = days.map((d, i) => [
+    xFor(i),
+    yFor(
+      mode === "views" ? d.views : mode === "clones" ? d.clones : d.cumViews,
+    ),
+  ] as const);
+  const secondaryPts = days.map((d, i) => [
+    xFor(i),
+    yFor(
+      mode === "views"
+        ? d.viewsMa7
+        : mode === "clones"
+          ? d.clonesMa7
+          : d.cumClones,
+    ),
+  ] as const);
+  const uniquePts =
+    mode === "cumulative"
+      ? []
+      : days.map((d, i) => [
+          xFor(i),
+          yFor(mode === "views" ? d.viewUniques : d.cloneUniques),
+        ] as const);
+
+  const primaryPath = polylinePath(primaryPts);
+  const areaPath =
+    primaryPts.length > 1
+      ? `${primaryPath} L${primaryPts[primaryPts.length - 1]![0].toFixed(1)},${(padTop + plotH).toFixed(1)} L${primaryPts[0]![0].toFixed(1)},${(padTop + plotH).toFixed(1)} Z`
+      : "";
+
+  const xTickIndices: number[] = [];
+  const xTickCount = Math.min(6, days.length);
+  for (let k = 0; k < xTickCount; k += 1) {
+    const idx =
+      xTickCount > 1
+        ? Math.round((k / (xTickCount - 1)) * (days.length - 1))
+        : 0;
+    if (!xTickIndices.includes(idx)) xTickIndices.push(idx);
+  }
+
+  const hi =
+    hoverIndex !== null && hoverIndex < days.length ? hoverIndex : null;
+
+  function handlePointer(clientX: number, target: SVGRectElement) {
+    const rect = target.getBoundingClientRect();
+    if (!rect.width) return;
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const idx = Math.round(frac * (days.length - 1));
+    if (idx !== hoverIndex) onHover(idx);
+  }
+
+  return (
+    <svg
+      className="analytics-chart"
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={`GitHub repository ${mode} trend`}
+    >
+      {[0, 1, 2, 3, 4].map((step) => {
+        const val = (maxY / 4) * step;
+        const y = yFor(val);
+        return (
+          <g key={step}>
+            <line
+              className={
+                step === 0 ? "analytics-chart-axis" : "analytics-chart-grid"
+              }
+              x1={padLeft}
+              x2={width - padRight}
+              y1={y}
+              y2={y}
+            />
+            <text
+              className="analytics-chart-tick"
+              x={padLeft - 8}
+              y={y + 4}
+              textAnchor="end"
+            >
+              {formatAxisCompact(val)}
+            </text>
+          </g>
+        );
+      })}
+
+      {xTickIndices.map((idx, pos) => {
+        const anchor =
+          xTickIndices.length === 1
+            ? "middle"
+            : pos === 0
+              ? "start"
+              : pos === xTickIndices.length - 1
+                ? "end"
+                : "middle";
+        return (
+          <text
+            key={idx}
+            className="analytics-chart-tick"
+            x={xFor(idx)}
+            y={height - 6}
+            textAnchor={anchor}
+          >
+            {days[idx]!.date.slice(5)}
+          </text>
+        );
+      })}
+
+      {areaPath && (
+        <path className="analytics-gh-area" d={areaPath} />
+      )}
+      {days.length > 1 ? (
+        <>
+          <path className="analytics-gh-line-daily" d={primaryPath} />
+          {uniquePts.length > 1 && (
+            <path
+              className="analytics-gh-line-unique"
+              d={polylinePath(uniquePts)}
+            />
+          )}
+          <path
+            className="analytics-gh-line-ma"
+            d={polylinePath(secondaryPts)}
+          />
+        </>
+      ) : (
+        <circle
+          className="analytics-gh-dot-daily"
+          cx={primaryPts[0]![0]}
+          cy={primaryPts[0]![1]}
+          r="4"
+        />
+      )}
+
+      {hi !== null && (
+        <g aria-hidden="true">
+          <line
+            className="analytics-gh-crosshair"
+            x1={xFor(hi)}
+            x2={xFor(hi)}
+            y1={padTop}
+            y2={padTop + plotH}
+          />
+          <circle
+            className="analytics-gh-dot-daily"
+            cx={primaryPts[hi]![0]}
+            cy={primaryPts[hi]![1]}
+            r="3.8"
+          />
+          <circle
+            className="analytics-gh-dot-ma"
+            cx={secondaryPts[hi]![0]}
+            cy={secondaryPts[hi]![1]}
+            r="3.8"
+          />
+          {uniquePts[hi] && (
+            <circle
+              className="analytics-gh-dot-unique"
+              cx={uniquePts[hi]![0]}
+              cy={uniquePts[hi]![1]}
+              r="3.5"
+            />
+          )}
+        </g>
+      )}
+
+      <rect
+        x={padLeft}
+        y={padTop}
+        width={plotW}
+        height={plotH}
+        fill="transparent"
+        style={{ cursor: "crosshair" }}
+        onMouseMove={(event) =>
+          handlePointer(event.clientX, event.currentTarget)
+        }
+        onTouchMove={(event) => {
+          const touch = event.touches[0];
+          if (touch) handlePointer(touch.clientX, event.currentTarget);
+        }}
+        onMouseLeave={() => onHover(null)}
+      />
     </svg>
   );
 }
