@@ -27,24 +27,24 @@ def remote_scratch_root() -> str:
     return stripped or "/"
 
 
+def _sanitize_path_segment(value: str, fallback: str) -> str:
+    s = value.strip()
+    if not s:
+        return fallback
+    cleaned = s[:64] if re.match(r"^[a-zA-Z0-9._-]+$", s) else re.sub(r"[^a-zA-Z0-9._-]", "_", s)[:64]
+    if cleaned in (".", ".."):
+        return fallback
+    return cleaned
+
+
 def sanitize_username_for_path(username: str) -> str:
     """Make a username safe as a single path segment."""
-    s = username.strip()
-    if not s:
-        return "unknown"
-    if re.match(r"^[a-zA-Z0-9._-]+$", s):
-        return s[:64]
-    return re.sub(r"[^a-zA-Z0-9._-]", "_", s)[:64]
+    return _sanitize_path_segment(username, "unknown")
 
 
 def sanitize_client_id_for_path(client_id: str) -> str:
     """Make a local client identity safe as a single path segment."""
-    s = client_id.strip()
-    if not s:
-        return "unknown_client"
-    if re.match(r"^[a-zA-Z0-9._-]+$", s):
-        return s[:64]
-    return re.sub(r"[^a-zA-Z0-9._-]", "_", s)[:64]
+    return _sanitize_path_segment(client_id, "unknown_client")
 
 
 def resolve_client_id(profile: str | None = None) -> str:
@@ -155,7 +155,10 @@ def default_virtuoso_bridge_dir(
     else:
         base = remote_scratch_root()
     prefix = "" if base == "/" else base
-    leaf_norm = leaf.strip("/").replace("\\", "/")
+    leaf_parts = [part for part in leaf.replace("\\", "/").strip("/").split("/") if part]
+    if not leaf_parts or any(part in (".", "..") for part in leaf_parts):
+        raise ValueError(f"Invalid bridge directory leaf: {leaf!r}")
+    leaf_norm = "/".join(leaf_parts)
     if client_id:
         safe_client = sanitize_client_id_for_path(client_id)
         return f"{prefix}/virtuoso_bridge_{safe}/{safe_client}/{leaf_norm}"
@@ -234,6 +237,8 @@ def private_dirs_below(root: str, path: str) -> list[str]:
     if not path.startswith(prefix):
         raise ValueError(f"{path!r} is not below {root!r}")
     parts = [part for part in path[len(prefix):].split("/") if part]
+    if any(part in (".", "..") for part in parts):
+        raise ValueError(f"{path!r} contains dot path segments")
     return [prefix + "/".join(parts[: index + 1]) for index in range(len(parts))]
 
 
