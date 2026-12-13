@@ -8,9 +8,12 @@ from virtuoso_bridge.transport.remote_paths import (
     default_virtuoso_bridge_dir,
     default_remote_spectre_work_dir,
     instance_scratch_root,
+    private_dirs_below,
     remote_scratch_root,
     resolve_client_id,
     resolve_remote_scratch_root,
+    sanitize_client_id_for_path,
+    sanitize_username_for_path,
 )
 
 
@@ -196,3 +199,32 @@ def test_default_bridge_and_spectre_dirs_expand_tilde_when_runner_given(monkeypa
         default_virtuoso_bridge_dir("designer", "x11", "client1", root="/explicit", runner=runner)
         == "/explicit/virtuoso_bridge_designer/client1/x11"
     )
+
+
+@pytest.mark.parametrize("raw", [".", "..", "  .  ", "  ..  "])
+def test_path_segment_sanitizers_reject_dot_traversal(raw: str) -> None:
+    assert sanitize_username_for_path(raw) == "unknown"
+    assert sanitize_client_id_for_path(raw) == "unknown_client"
+    assert (
+        default_virtuoso_bridge_dir("alice", "virtuoso_bridge_spectre", client_id=raw, root="/tmp")
+        == "/tmp/virtuoso_bridge_alice/unknown_client/virtuoso_bridge_spectre"
+    )
+
+
+@pytest.mark.parametrize("bad_leaf", ["", "/", ".", "..", "sub/../escape", "a/./b"])
+def test_default_bridge_dir_rejects_empty_or_dot_leaf(bad_leaf: str) -> None:
+    with pytest.raises(ValueError, match="Invalid bridge directory leaf"):
+        default_virtuoso_bridge_dir("alice", bad_leaf, root="/tmp")
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "/tmp/virtuoso_bridge_alice/../escape",
+        "/tmp/virtuoso_bridge_alice/.",
+        "/tmp/..",
+    ],
+)
+def test_private_dirs_below_rejects_dot_segments(bad_path: str) -> None:
+    with pytest.raises(ValueError, match="dot path segments"):
+        private_dirs_below("/tmp", bad_path)
