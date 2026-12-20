@@ -58,10 +58,13 @@ OS-assigned port. A working directory alone keeps the legacy fixed-port mode.
 If you use virtuoso-bridge in academic work, please cite:
 
 ```bibtex
-@article{zhang2025virtuosobridge,
-  title   = {Virtuoso-Bridge: An Agent-Native Bridge for Remote Analog and Mixed-Signal Design Automation},
-  author  = {Zhang, Zhishuai and Li, Xintian and Sun, Nan and Jie, Lu},
-  year    = {2025}
+@misc{zhang2026virtuosobridge,
+  title        = {{Virtuoso-Bridge}: An Agent-Native Bridge for Remote Analog and Mixed-Signal Design Automation},
+  author       = {Zhang, Zhishuai and Li, Xintian and Sun, Nan and Jie, Lu},
+  year         = {2026},
+  howpublished = {GitHub repository},
+  url          = {https://github.com/Arcadia-1/virtuoso-bridge-lite},
+  note         = {Version 1.0.0, MIT License}
 }
 ```
 
