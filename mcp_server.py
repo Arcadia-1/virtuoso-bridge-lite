@@ -1548,9 +1548,12 @@ def _impl_cell_list(a: dict) -> dict:
 
 
 def _impl_skill_find(a: dict) -> dict:
+    from virtuoso_bridge.virtuoso.skill_finder import SKILLFinderNotFoundError
     c = _docs_client()
     try:
-        hits = c.find_skill(a['query'])[:20]
+        hits = c.find_skill(a['query'], missing_ok=False)[:20]
+    except SKILLFinderNotFoundError as exc:
+        return _tool_error(str(exc))
     finally:
         _close_quietly(c)
     return _text_result(json.dumps(hits, default=str)[:TEXT_LIMIT], {'hits': hits})

@@ -262,7 +262,8 @@ def test_skill_more_info_remote_downloads_tgf_into_cache_file(monkeypatch, tmp_p
     assert remote_path == "/opt/cadence/IC618/doc/api_more_info/api_more_info.tgf"
     # Local target is a file inside the cache dir, never the dir itself.
     assert local_path.name == "api_more_info.tgf"
-    assert local_path.parent == tmp_path / "cache" / "more_info"
+    assert local_path.parent.name == "more_info"
+    assert tmp_path / "cache" / "skill_finder" in local_path.parents
     assert local_path.parent.is_dir()
 
 
@@ -288,7 +289,7 @@ def test_find_skill_writes_remote_doc_root_not_local_cache_ancestor(tmp_path):
     results = client.find_skill("dbOpenCellViewByType", mode="exact", cache_dir=cache_dir)
 
     assert len(results) == 1
-    doc_root_marker = cache_dir / ".doc_root"
+    (doc_root_marker,) = cache_dir.rglob(".doc_root")
     assert doc_root_marker.read_text().strip() == "/opt/cadence/IC231/doc"
     assert str(tmp_path) not in doc_root_marker.read_text()
 
@@ -334,8 +335,9 @@ def test_skill_more_info_invalidates_stale_html_on_doc_root_switch_and_missing_m
     assert "IC618" not in res_new["plain_text"]
 
     # Missing .source_dir marker with stale cached HTML must also invalidate & re-download.
-    (cache_dir / "more_info" / ".source_dir").unlink()
-    (cache_dir / "more_info" / "skdfref" / "cvio.html").write_text(
+    (more_info,) = cache_dir.rglob("more_info")
+    (more_info / ".source_dir").unlink()
+    (more_info / "skdfref" / "cvio.html").write_text(
         "<html><body><!-- [TOPIC_START_OPEN] [TOPIC_START_ATTR]text=pgfId-5447242 -->"
         "<p>Stale untagged HTML</p><!-- [TOPIC_END] --></body></html>",
         encoding="utf-8",

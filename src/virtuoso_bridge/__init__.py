@@ -18,13 +18,9 @@ from virtuoso_bridge.models import (
     VirtuosoResult,
 )
 from virtuoso_bridge.spectre.runner import SpectrePool, SpectreSimulator
+from virtuoso_bridge.virtuoso.skill_output import decode_skill_output
 from virtuoso_bridge.wrappers import SanitizingClient
 from virtuoso_bridge.profile import resolve_profile, resolve_profile_info
-
-def decode_skill_output(raw: str | None) -> str:
-    """Decode raw SKILL output: strip outer quotes, unescape \\\\n and \\\\"."""
-    text = (raw or "").strip().strip('"')
-    return text.replace("\\n", "\n").replace('\\"', '"')
 
 
 __all__ = [

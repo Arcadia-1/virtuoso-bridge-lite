@@ -675,7 +675,7 @@ def test_lookup_skill_uses_docs_client_without_poisoning_client(monkeypatch):
     monkeypatch.setattr(mcp, '_docs_client', lambda: SimpleNamespace(find_skill=find, close=close))
     resp = mcp.dispatch_tool('lookup_skill', {'query': 'dbOpen'}, {})
     assert not resp.get('isError')
-    find.assert_called_once_with('dbOpen')
+    find.assert_called_once_with('dbOpen', missing_ok=False)
     close.assert_called_once_with()
     assert mcp._CLIENT['obj'] is None
 

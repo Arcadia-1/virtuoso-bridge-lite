@@ -46,6 +46,7 @@ from virtuoso_bridge.virtuoso.schematic.manifest_connectivity import (
 )
 from virtuoso_bridge.virtuoso.response import response_fields
 from virtuoso_bridge.virtuoso.skill_output import (
+    decode_skill_output,
     is_single_complete_skill_list,
     parse_sexpr,
 )
@@ -594,11 +595,6 @@ def plan_manifest_circuit(
     return prepared, layout
 
 
-def _decode_skill_output(raw: str | None) -> str:
-    text = (raw or "").strip().strip('"')
-    return text.replace("\\n", "\n").replace('\\"', '"')
-
-
 def _result_errors(result: Any) -> list[str]:
     errors = getattr(result, "errors", None)
     return list(errors or [])
@@ -634,7 +630,7 @@ let((cv result pin fig box ctr)
     if errors:
         raise RuntimeError(f'master probe failed for {_master_key(device)}: {errors[0]}')
     actual: dict[str, list[float]] = {}
-    for row in _decode_skill_output(getattr(response, "output", "")).splitlines():
+    for row in decode_skill_output(getattr(response, "output", "")).splitlines():
         if not row.strip():
             continue
         fields = row.split("|")

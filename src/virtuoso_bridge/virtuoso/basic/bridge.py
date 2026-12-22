@@ -1593,12 +1593,14 @@ let((result winName ciwNum)
             Override the SKILL Finder source directory.  If None, the
             directory is auto-discovered on the remote server.
         cache_dir : str | Path | None
-            Local cache directory for downloaded .fnd files.  If None,
-            defaults to the user cache directory under ``skill_finder/<host>``.
+            Where to keep downloaded .fnd files, in ``skill_finder/<host>``
+            below it; other files there are left alone.  If None, the user
+            cache directory is used.
         missing_ok : bool
             When False, raise :class:`SKILLFinderNotFoundError` if no SKILL
-            Finder data can be located, instead of returning ``[]`` as for
-            a query without matches.
+            Finder data can be located, and ``RuntimeError`` if it cannot be
+            downloaded, instead of returning ``[]`` as for a query without
+            matches.
 
         Returns
         -------
@@ -1614,11 +1616,14 @@ let((result winName ciwNum)
         )
 
         # Resolve cache directory
-        if cache_dir:
-            cache_path = _Path(cache_dir).expanduser().resolve()
-        else:
-            cache_root = runtime_cache_dir("skill_finder")
-            cache_path = cache_root / self._skill_finder_cache_host()
+        # Keep to our own subdirectory: refreshing replaces the whole folder, and
+        # *cache_dir* may already hold the caller's files.
+        cache_root = (
+            _Path(cache_dir).expanduser().resolve() / "skill_finder"
+            if cache_dir
+            else runtime_cache_dir("skill_finder")
+        )
+        cache_path = cache_root / self._skill_finder_cache_host()
 
         # Discover SKILL Finder root
         runner = self.docs_runner
@@ -1650,11 +1655,9 @@ let((result winName ciwNum)
                 cached = cache_marker.read_text().strip()
                 needs_download = cached != remote_finder_root
             if needs_download:
-                import shutil
-                # Clear stale cache
-                if cache_path.exists():
-                    shutil.rmtree(cache_path)
-                cache_path.mkdir(parents=True, exist_ok=True)
+                # The download replaces the folder only once it is complete, so a
+                # failed refresh leaves the previous database in place.
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
                 logger.info(
                     "find_skill: downloading SKILL Finder from %s", remote_finder_root
                 )
@@ -1666,14 +1669,14 @@ let((result winName ciwNum)
                         timeout=120,
                     )
                     if result.returncode != 0:
-                        logger.warning(
-                            "find_skill: download failed — %s",
-                            result.stderr.strip(),
-                        )
-                        return []
+                        raise RuntimeError(result.stderr.strip() or "transfer failed")
                     cache_marker.write_text(remote_finder_root)
                 except Exception as exc:
-                    logger.warning("find_skill: download error — %s", exc)
+                    logger.warning("find_skill: download failed — %s", exc)
+                    if not missing_ok:
+                        raise RuntimeError(
+                            f"could not download the SKILL Finder data: {exc}"
+                        ) from exc
                     return []
             from pathlib import PurePosixPath
 
@@ -1733,12 +1736,14 @@ let((result winName ciwNum)
             Override the doc root directory (parent of ``api_more_info/``).
             If None, auto-discovered on the GUI/documentation host.
         cache_dir : str | Path | None
-            Local cache directory.  If None, defaults to
-            the user cache directory under ``skill_finder/<host>``.
+            Where to keep downloaded pages, in ``skill_finder/<host>`` below
+            it; other files there are left alone.  If None, the user cache
+            directory is used.
         missing_ok : bool
             When False, raise :class:`SKILLFinderNotFoundError` if the doc
-            root cannot be located, instead of returning None as for a
-            function without a More Info entry.
+            root cannot be located, and ``RuntimeError`` if a page cannot be
+            downloaded, instead of returning None as for a function without
+            a More Info entry.
 
         Returns
         -------
@@ -1759,11 +1764,14 @@ let((result winName ciwNum)
             resolve_doc_path,
         )
 
-        if cache_dir:
-            cache_path = _Path(cache_dir).expanduser().resolve()
-        else:
-            cache_root = runtime_cache_dir("skill_finder")
-            cache_path = cache_root / self._skill_finder_cache_host()
+        # Keep to our own subdirectory: refreshing replaces the whole folder, and
+        # *cache_dir* may already hold the caller's files.
+        cache_root = (
+            _Path(cache_dir).expanduser().resolve() / "skill_finder"
+            if cache_dir
+            else runtime_cache_dir("skill_finder")
+        )
+        cache_path = cache_root / self._skill_finder_cache_host()
 
         # Determine doc root
         runner = self.docs_runner
@@ -1838,14 +1846,14 @@ let((result winName ciwNum)
                         timeout=30,
                     )
                     if result.returncode != 0:
-                        logger.warning(
-                            "get_skill_more_info: .tgf download failed — %s",
-                            result.stderr.strip(),
-                        )
-                        return None
+                        raise RuntimeError(result.stderr.strip() or "transfer failed")
                     tgf_marker.write_text(tgf_remote_path)
                 except Exception as exc:
-                    logger.warning("get_skill_more_info: download error — %s", exc)
+                    logger.warning("get_skill_more_info: .tgf download failed — %s", exc)
+                    if not missing_ok:
+                        raise RuntimeError(
+                            f"could not download the More Info index: {exc}"
+                        ) from exc
                     return None
 
             # Parse .tgf to find which HTML files are needed for this function
@@ -1880,15 +1888,15 @@ let((result winName ciwNum)
                         timeout=30,
                     )
                     if result.returncode != 0:
-                        logger.warning(
-                            "get_skill_more_info: HTML download failed — %s",
-                            result.stderr.strip(),
-                        )
-                        return None
+                        raise RuntimeError(result.stderr.strip() or "transfer failed")
                 except Exception as exc:
                     logger.warning(
-                        "get_skill_more_info: HTML download error — %s", exc
+                        "get_skill_more_info: HTML download failed — %s", exc
                     )
+                    if not missing_ok:
+                        raise RuntimeError(
+                            f"could not download the More Info page: {exc}"
+                        ) from exc
                     return None
 
             # Extract the topic from HTML
