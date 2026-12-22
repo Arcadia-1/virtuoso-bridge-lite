@@ -5,20 +5,43 @@ It uses the same bridge environment and local/SSH configuration as the CLI.
 
 ## Install
 
-From the repository root:
+The adapter is part of the package. Install `virtuoso-bridge` in the Python
+environment the client will use, then point the client at the command:
 
-```sh
-uv venv
-uv pip install -e '.[dev]'
-.venv/bin/python mcp_server.py
+```json
+{"mcpServers": {"vb": {"command": "/path/to/.venv/bin/virtuoso-bridge", "args": ["mcp"]}}}
 ```
 
-On Windows use `.venv/Scripts/python.exe`. Copy `mcp.example.json` into your
-client configuration and replace the interpreter and server paths with absolute
-paths for this checkout. Send logs to stderr; stdout is JSON-RPC only.
-For waveform images with axis labels and a legend, install the optional visual
-extra with `uv pip install -e '.[mcp-visuals]'`. Without it, the PNG and its
-numeric axis/legend description still appear in the tool result.
+[mcp.example.json](mcp.example.json) shows the optional `env` block. On Windows
+the command is `.venv/Scripts/virtuoso-bridge.exe`. The client starts the server
+itself; stdout is JSON-RPC only and logs go to stderr. Configurations that run
+`mcp_server.py` from a checkout keep working.
+
+For waveform images with axis labels and a legend, install the `mcp-visuals`
+extra. Without it, the PNG and its numeric axis/legend description still appear
+in the tool result.
+
+## Configuration
+
+The server reads the same `.env` file and `VB_*` connection variables as the CLI.
+These variables apply to the MCP server only:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `VB_WORK_DIR` | Folder for files the agent writes | `$XDG_STATE_HOME/virtuoso-bridge/work`, else `~/.local/state/virtuoso-bridge/work` |
+| `VB_PDK_ROOTS` | PDK folders the PDK tools inspect | `~/pdks` |
+| `VB_CDS_LIB` | Extra `cds.lib` files, read after the one in the current folder | none |
+| `VB_SAFE_ROOTS` | Extra folders that file-taking tools may read and write | none |
+| `VB_MCP_UNLIMITED` | `1` removes the per-minute limits on simulations, screenshots, edits and `startup` | limits on |
+
+Separate several paths with `:` (`;` on Windows).
+
+Tools that take a file path accept only paths inside the current folder, the
+source checkout, `VB_WORK_DIR`, `VB_PDK_ROOTS`, `VB_SAFE_ROOTS`, `CDS_INST_DIR`,
+`CDSHOME` and `/opt/cadence`. Symlinks are resolved first. Add a folder to
+`VB_SAFE_ROOTS` only if the agent may also write there. `evaluate` is not
+limited this way: SKILL runs with your account's file access on the Virtuoso
+host.
 
 ## Operations
 

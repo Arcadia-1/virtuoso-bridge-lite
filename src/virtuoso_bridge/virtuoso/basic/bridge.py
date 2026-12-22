@@ -16,13 +16,14 @@ import socket
 import hashlib
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from virtuoso_bridge.env import load_vb_env
 from virtuoso_bridge import daemon_auth
 from virtuoso_bridge.profile import resolve_profile
 from virtuoso_bridge.virtuoso.basic.composition import compose_skill_script
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoInterface, VirtuosoResult
+from virtuoso_bridge.virtuoso.docs_lookup import DocsLookup
 from virtuoso_bridge.virtuoso.ops import (
     close_current_cellview as op_close_current_cellview,
     close_windows as op_close_windows,
@@ -55,10 +56,6 @@ _RETRYABLE_BUSY_ERRORS = (
 _BUSY_RETRY_FIRST_DELAY = 0.1
 _BUSY_RETRY_MAX_DELAY = 1.0
 _TUNNEL_CONNECT_GRACE_SECONDS = 3.0
-# Documentation fallback: a running Virtuoso is asked for its install root
-# only when SSH discovery finds nothing, and never waits long for it.
-_INSTALL_ROOT_QUERY_TIMEOUT = 5.0
-_UNSET: Any = object()
 
 
 class _DaemonBusyError(RuntimeError):
@@ -195,22 +192,6 @@ def _skill_error_text(payload: str) -> str:
     return f"{message} - {arguments}" if arguments else message
 
 
-def _install_root_from_skill_output(output: str | None) -> str | None:
-    """The absolute path printed for ``cdsGetInstPath()``, or None."""
-    from virtuoso_bridge.virtuoso.skill_output import parse_skill_str_list
-
-    try:
-        values = parse_skill_str_list(output or "")
-    except ValueError:
-        return None
-    if len(values) != 1:
-        return None
-    path = values[0].strip().rstrip("/")
-    if not path.startswith("/") or any(ch in path for ch in "\r\n\0"):
-        return None
-    return path
-
-
 def _skill_value_text(value: Any) -> str:
     if value is None:
         return "nil"
@@ -220,7 +201,7 @@ def _skill_value_text(value: Any) -> str:
         return "(" + " ".join(_skill_value_text(item) for item in value) + ")"
     return str(value)
 
-class VirtuosoClient(VirtuosoInterface):
+class VirtuosoClient(DocsLookup, VirtuosoInterface):
     """Virtuoso SKILL bridge using the RAMIC daemon over TCP.
 
     This class only handles TCP communication with the daemon.
@@ -240,9 +221,9 @@ class VirtuosoClient(VirtuosoInterface):
         self._port = port
         self._timeout = timeout
         self._tunnel = tunnel  # SSHClient, if provided
+        self._closed = False
         self._log_to_ciw = log_to_ciw
         self._daemon_token = daemon_token
-        self._pending_nonce: str | None = None
         self._daemon_caps: dict[str, Any] | None = None
         self._handshake_busy_retries = 0
         self._remote_virtuoso_pid: int | None = None
@@ -265,10 +246,6 @@ class VirtuosoClient(VirtuosoInterface):
 
         self.requests = RequestOps(self)
         self._il_upload_cache: dict[str, tuple[str, str]] = {}
-        # Documentation discovery fallback (see _fallback_install_root): a
-        # callable returning the Cadence install root of a running Virtuoso.
-        self._install_root_probe: Callable[[], str | None] | None = None
-        self._fallback_install_root_value: Any = _UNSET
         # For connect retry when jump host adds latency
         self._has_jump_host = (
             bool(os.getenv("VB_JUMP_HOST", "").strip())
@@ -1462,660 +1439,6 @@ let((result winName ciwNum)
             execution_time=time.perf_counter() - started,
         )
 
-    # -- Documentation discovery fallback ----------------------------------
-
-    def _query_install_root(self, timeout: float = _INSTALL_ROOT_QUERY_TIMEOUT) -> str | None:
-        """Cadence install root reported by the connected Virtuoso, or None.
-
-        Sends one read-only ``cdsGetInstPath()`` and never retries it. It is
-        not sent while the daemon's handshake reports a busy or stuck IPC
-        lane, so a documentation lookup does not queue behind a blocked CIW.
-        """
-        try:
-            caps = self._ensure_daemon_capabilities(time.monotonic() + timeout, refresh=True)
-        except (daemon_auth.DaemonAuthError, OSError):
-            return None
-        lane = caps.get("lane")
-        if isinstance(lane, dict) and lane.get("state") not in (None, "idle"):
-            return None
-        result = self.execute_skill("cdsGetInstPath()", timeout=timeout, retry_connect=False)
-        if result.status != ExecutionStatus.SUCCESS:
-            return None
-        return _install_root_from_skill_output(result.output)
-
-    def _fallback_install_root(self) -> str | None:
-        """Install root from a running Virtuoso when SSH discovery found nothing.
-
-        Uses the injected probe (the CLI's documentation client reuses an
-        already running tunnel), else this client's own daemon connection
-        when it already holds a daemon token. Nothing is started or deployed;
-        any failure means no fallback. The answer is kept for this client.
-        """
-        if self._fallback_install_root_value is not _UNSET:
-            return self._fallback_install_root_value
-        probe = self._install_root_probe
-        if probe is None and self._daemon_token:
-            probe = self._query_install_root
-        value: str | None = None
-        if probe is not None:
-            try:
-                value = probe()
-            except Exception as exc:  # noqa: BLE001 - a fallback must not fail the lookup
-                logger.debug("docs: running Virtuoso did not report its install root: %s", exc)
-                value = None
-        if value:
-            logger.info("docs: using install root %s reported by the running Virtuoso", value)
-        self._fallback_install_root_value = value or None
-        return self._fallback_install_root_value
-
-    def _discover_remote_finder_root(self, runner) -> Path | None:
-        """``doc/finder/SKILL`` on the documentation host, or None."""
-        from virtuoso_bridge.virtuoso.skill_finder import SKILLFinder
-
-        profile = getattr(self._tunnel, "_profile", None) if self._tunnel else None
-        finder_root = SKILLFinder().discover(remote_runner=runner, profile=profile)
-        if finder_root is not None:
-            return finder_root
-        install_root = self._fallback_install_root()
-        if install_root is None:
-            return None
-        try:
-            return SKILLFinder().discover_from_install_root(runner, install_root)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("docs: SKILL Finder lookup under %s failed: %s", install_root, exc)
-            return None
-
-    def _discover_remote_doc_roots(self, runner) -> list[str]:
-        """Cadence doc roots on the documentation host (empty when none)."""
-        from virtuoso_bridge.virtuoso.docs_search import (
-            discover_remote_doc_roots,
-            doc_roots_from_install_root,
-        )
-
-        profile = getattr(self._tunnel, "_profile", None) if self._tunnel else None
-        roots = discover_remote_doc_roots(runner, profile=profile)
-        if roots:
-            return roots
-        install_root = self._fallback_install_root()
-        if install_root is None:
-            return []
-        try:
-            return doc_roots_from_install_root(runner, install_root)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("docs: doc root check under %s failed: %s", install_root, exc)
-            return []
-
-    # -- SKILL Finder -------------------------------------------------------
-
-    def find_skill(
-        self,
-        query: str,
-        *,
-        mode: str = "fuzzy",
-        limit: int = 50,
-        include_desc: bool = False,
-        source_dir: str | Path | None = None,
-        cache_dir: str | Path | None = None,
-        missing_ok: bool = True,
-    ) -> list[dict]:
-        """Search SKILL API documentation by name.
-
-        On first call (or when *source_dir* is not provided), discovers
-        the SKILL Finder directory on the GUI/documentation host by walking
-        up from
-        the ``virtuoso`` binary to ``doc/finder/SKILL``.  When that finds
-        nothing and a bridge daemon is already reachable, the install root
-        the running Virtuoso reports (``cdsGetInstPath()``) is used instead.
-        The directory is
-        cached locally in *cache_dir* (default:
-        the user cache directory under ``skill_finder/<host>`` so subsequent
-        calls are fast without additional network traffic.
-
-        Parameters
-        ----------
-        query : str
-            Search string (function name, or substring/prefix/suffix/regex
-            depending on *mode*).
-        mode : str
-            Search mode — one of:
-
-            - ``fuzzy`` (default) — case-insensitive substring match
-            - ``prefix`` — name starts with *query*
-            - ``suffix`` — name ends with *query*
-            - ``exact`` — exact name match
-            - ``regex`` — Python regular expression match
-
-        limit : int
-            Maximum results to return (default 50).
-        include_desc : bool
-            Also search in the description field (default: False).
-        source_dir : str | Path | None
-            Override the SKILL Finder source directory.  If None, the
-            directory is auto-discovered on the remote server.
-        cache_dir : str | Path | None
-            Local cache directory for downloaded .fnd files.  If None,
-            defaults to the user cache directory under ``skill_finder/<host>``.
-        missing_ok : bool
-            When False, raise :class:`SKILLFinderNotFoundError` if no SKILL
-            Finder data can be located, instead of returning ``[]`` as for
-            a query without matches.
-
-        Returns
-        -------
-        list[dict]
-            List of matching entries, each a dict with keys:
-            ``name``, ``syntax``, ``description``, ``source_file``.
-        """
-        from pathlib import Path as _Path
-        from virtuoso_bridge.runtime_paths import cache_dir as runtime_cache_dir
-        from virtuoso_bridge.virtuoso.skill_finder import (
-            SKILLFinder,
-            SKILLFinderNotFoundError,
-        )
-
-        # Resolve cache directory
-        if cache_dir:
-            cache_path = _Path(cache_dir).expanduser().resolve()
-        else:
-            cache_root = runtime_cache_dir("skill_finder")
-            cache_path = cache_root / self._skill_finder_cache_host()
-
-        # Discover SKILL Finder root
-        runner = self.docs_runner
-        if source_dir:
-            finder_root = _Path(source_dir)
-            doc_root = finder_root.parent.parent
-        elif runner is not None:
-            from virtuoso_bridge.virtuoso.docs_search import to_remote_posix
-
-            finder_root = self._discover_remote_finder_root(runner)
-            if finder_root is None:
-                logger.warning(
-                    "find_skill: could not locate doc/finder/SKILL on %s",
-                    self._skill_finder_cache_host(),
-                )
-                if not missing_ok:
-                    raise SKILLFinderNotFoundError(
-                        "no SKILL Finder data (doc/finder/SKILL) found on "
-                        f"{self._skill_finder_cache_host()}"
-                    )
-                return []
-            # Remote paths must stay POSIX even on a Windows client, where
-            # Path("/opt/cadence/...") would stringify with backslashes.
-            remote_finder_root = to_remote_posix(finder_root)
-            # Download .fnd files if cache is stale
-            cache_marker = cache_path / ".source_dir"
-            needs_download = True
-            if cache_path.exists() and cache_marker.exists():
-                cached = cache_marker.read_text().strip()
-                needs_download = cached != remote_finder_root
-            if needs_download:
-                import shutil
-                # Clear stale cache
-                if cache_path.exists():
-                    shutil.rmtree(cache_path)
-                cache_path.mkdir(parents=True, exist_ok=True)
-                logger.info(
-                    "find_skill: downloading SKILL Finder from %s", remote_finder_root
-                )
-                try:
-                    result = runner.download(
-                        remote_finder_root,
-                        cache_path,
-                        recursive=True,
-                        timeout=120,
-                    )
-                    if result.returncode != 0:
-                        logger.warning(
-                            "find_skill: download failed — %s",
-                            result.stderr.strip(),
-                        )
-                        return []
-                    cache_marker.write_text(remote_finder_root)
-                except Exception as exc:
-                    logger.warning("find_skill: download error — %s", exc)
-                    return []
-            from pathlib import PurePosixPath
-
-            remote_doc_root = PurePosixPath(remote_finder_root).parent.parent.as_posix()
-            finder_root = cache_path
-            # Also store the remote doc root (parent of finder/SKILL) for More Info use
-            doc_root_marker = cache_path / ".doc_root"
-            if not doc_root_marker.exists() or doc_root_marker.read_text().strip() != remote_doc_root:
-                doc_root_marker.write_text(remote_doc_root)
-        else:
-            # Local mode
-            finder = SKILLFinder()
-            finder_root = finder.discover(remote_runner=None)
-            if finder_root is None:
-                logger.warning("find_skill: could not locate SKILL Finder locally")
-                if not missing_ok:
-                    raise SKILLFinderNotFoundError(
-                        "no SKILL Finder data (doc/finder/SKILL) found on this machine"
-                    )
-                return []
-            doc_root = finder_root.parent.parent
-
-        # Parse and search
-        finder = SKILLFinder()
-        finder.source_dir = finder_root
-        try:
-            finder.load(finder_root)
-        except Exception as exc:
-            logger.warning("find_skill: failed to load .fnd files — %s", exc)
-            return []
-
-        results = finder.search(query, mode=mode, limit=limit, include_desc=include_desc)
-        return [e.to_dict() for e in results]
-
-
-    def get_skill_more_info(
-        self,
-        func_name: str,
-        *,
-        source_dir: str | Path | None = None,
-        cache_dir: str | Path | None = None,
-        missing_ok: bool = True,
-    ) -> dict | None:
-        """Get More Info documentation for a specific SKILL function.
-
-        The More Info system consists of a ``api_more_info.tgf`` index
-        and associated HTML files containing detailed function documentation.
-
-        On first call, the index and referenced HTML files are downloaded
-        to a local cache.  Subsequent calls use the cache.
-
-        Parameters
-        ----------
-        func_name : str
-            Name of the SKILL function to look up.
-        source_dir : str | Path | None
-            Override the doc root directory (parent of ``api_more_info/``).
-            If None, auto-discovered on the GUI/documentation host.
-        cache_dir : str | Path | None
-            Local cache directory.  If None, defaults to
-            the user cache directory under ``skill_finder/<host>``.
-        missing_ok : bool
-            When False, raise :class:`SKILLFinderNotFoundError` if the doc
-            root cannot be located, instead of returning None as for a
-            function without a More Info entry.
-
-        Returns
-        -------
-        dict or None
-            Dict with keys: ``func_name``, ``file_path``, ``topic``,
-            ``raw_html``, ``plain_text``.  Returns None if the function
-            has no More Info entry.
-        """
-        from pathlib import Path as _Path
-        from virtuoso_bridge.runtime_paths import cache_dir as runtime_cache_dir
-        from virtuoso_bridge.virtuoso.skill_finder import (
-            SKILLFinder,
-            SKILLFinderNotFoundError,
-        )
-        from virtuoso_bridge.virtuoso.skill_finder.more_info import (
-            html_to_plain_text,
-            parse_tgf_index,
-            resolve_doc_path,
-        )
-
-        if cache_dir:
-            cache_path = _Path(cache_dir).expanduser().resolve()
-        else:
-            cache_root = runtime_cache_dir("skill_finder")
-            cache_path = cache_root / self._skill_finder_cache_host()
-
-        # Determine doc root
-        runner = self.docs_runner
-        from virtuoso_bridge.virtuoso.docs_search import to_remote_posix
-
-        remote_doc_root: str | None = None
-        if source_dir:
-            doc_root = _Path(source_dir)
-            if runner is not None:
-                remote_doc_root = to_remote_posix(doc_root)
-        elif runner is not None:
-            finder_root = self._discover_remote_finder_root(runner)
-            if finder_root is None:
-                logger.warning(
-                    "get_skill_more_info: could not locate doc/finder/SKILL on %s",
-                    self._skill_finder_cache_host(),
-                )
-                if not missing_ok:
-                    raise SKILLFinderNotFoundError(
-                        "no SKILL Finder data (doc/finder/SKILL) found on "
-                        f"{self._skill_finder_cache_host()}"
-                    )
-                return None
-            doc_root = finder_root.parent.parent
-            # Remote paths must stay POSIX even on a Windows client.
-            remote_doc_root = to_remote_posix(doc_root)
-        else:
-            finder = SKILLFinder()
-            finder_root = finder.discover(remote_runner=None)
-            if finder_root is None:
-                logger.warning("get_skill_more_info: could not locate SKILL Finder locally")
-                if not missing_ok:
-                    raise SKILLFinderNotFoundError(
-                        "no SKILL Finder data (doc/finder/SKILL) found on this machine"
-                    )
-                return None
-            doc_root = finder_root.parent.parent
-
-        # More Info cache subdirectory
-        mi_cache = cache_path / "more_info"
-        mi_cache.mkdir(parents=True, exist_ok=True)
-        tgf_marker = mi_cache / ".source_dir"
-
-        # Remote: download .tgf and needed HTML files
-        if runner is not None:
-            assert remote_doc_root is not None
-            tgf_remote_path = f"{remote_doc_root}/api_more_info/api_more_info.tgf"
-            tgf_local_path = mi_cache / "api_more_info.tgf"
-
-            cached_source = tgf_marker.read_text().strip() if tgf_marker.exists() else None
-            source_changed = cached_source != tgf_remote_path
-            needs_download = not tgf_local_path.exists() or source_changed
-
-            if needs_download:
-                if source_changed:
-                    import shutil
-                    # Invalidate stale cached HTML/index from a previous Cadence
-                    # release or an untagged cache before writing the new .tgf.
-                    shutil.rmtree(mi_cache)
-                    mi_cache.mkdir(parents=True, exist_ok=True)
-                logger.info(
-                    "get_skill_more_info: downloading .tgf index from %s", tgf_remote_path
-                )
-                try:
-                    # Download just the .tgf file first (into the cache dir,
-                    # not over it: a file download whose local path is a
-                    # directory would replace the directory with a file).
-                    result = runner.download(
-                        tgf_remote_path,
-                        tgf_local_path,
-                        recursive=False,
-                        timeout=30,
-                    )
-                    if result.returncode != 0:
-                        logger.warning(
-                            "get_skill_more_info: .tgf download failed — %s",
-                            result.stderr.strip(),
-                        )
-                        return None
-                    tgf_marker.write_text(tgf_remote_path)
-                except Exception as exc:
-                    logger.warning("get_skill_more_info: download error — %s", exc)
-                    return None
-
-            # Parse .tgf to find which HTML files are needed for this function
-            entries = parse_tgf_index(tgf_local_path)
-            entry = entries.get(func_name.lower())
-            if entry is None:
-                # OCEAN/ViVA_SKILL functions are indexed with a suffix
-                # (e.g. ocnPrint_OCEAN).  Try appending known suffixes so that
-                # ``skill-info ocnPrint`` finds ocnPrint_OCEAN automatically.
-                for suffix in ("_ocean", "_viva_skill"):
-                    entry = entries.get(func_name.lower() + suffix)
-                    if entry is not None:
-                        break
-            if entry is None:
-                return None
-
-            # Check if the referenced HTML file is cached
-            html_rel_path = entry.file_path.lstrip("$")  # e.g. "abstract/abstract_skill.html"
-            html_local_path = mi_cache / html_rel_path
-            html_remote_path = f"{remote_doc_root}/{html_rel_path}"
-
-            if not html_local_path.exists():
-                logger.info(
-                    "get_skill_more_info: downloading %s", html_remote_path
-                )
-                try:
-                    html_local_path.parent.mkdir(parents=True, exist_ok=True)
-                    result = runner.download(
-                        html_remote_path,
-                        html_local_path,
-                        recursive=False,
-                        timeout=30,
-                    )
-                    if result.returncode != 0:
-                        logger.warning(
-                            "get_skill_more_info: HTML download failed — %s",
-                            result.stderr.strip(),
-                        )
-                        return None
-                except Exception as exc:
-                    logger.warning(
-                        "get_skill_more_info: HTML download error — %s", exc
-                    )
-                    return None
-
-            # Extract the topic from HTML
-            try:
-                html_content = html_local_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                return None
-
-            if entry.topic:
-                raw_html = None
-                # Try to extract specific topic
-                from virtuoso_bridge.virtuoso.skill_finder.more_info import (
-                    extract_topic_from_html,
-                )
-                raw_html = extract_topic_from_html(html_content, entry.topic)
-            else:
-                # Whole file is the More Info — no topic extraction needed
-                raw_html = html_content
-
-            if raw_html is None:
-                return None
-
-            plain_text = html_to_plain_text(raw_html)
-            return {
-                "func_name": entry.func_name,
-                "file_path": entry.file_path,
-                "topic": entry.topic,
-                "raw_html": raw_html,
-                "plain_text": plain_text,
-            }
-
-        else:
-            # Local mode
-            tgf_path = doc_root / "api_more_info" / "api_more_info.tgf"
-            entries = parse_tgf_index(tgf_path)
-            entry = entries.get(func_name.lower())
-            if entry is None:
-                for suffix in ("_ocean", "_viva_skill"):
-                    entry = entries.get(func_name.lower() + suffix)
-                    if entry is not None:
-                        break
-            if entry is None:
-                return None
-
-            html_path = resolve_doc_path(tgf_path, entry.file_path)
-            if not html_path.exists():
-                return None
-
-            try:
-                html_content = html_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                return None
-
-            if entry.topic:
-                from virtuoso_bridge.virtuoso.skill_finder.more_info import (
-                    extract_topic_from_html,
-                )
-                raw_html = extract_topic_from_html(html_content, entry.topic)
-            else:
-                raw_html = html_content
-
-            if raw_html is None:
-                return None
-
-            plain_text = html_to_plain_text(raw_html)
-            return {
-                "func_name": entry.func_name,
-                "file_path": entry.file_path,
-                "topic": entry.topic,
-                "raw_html": raw_html,
-                "plain_text": plain_text,
-            }
-
-
-    # -- Cadence documentation search --------------------------------------
-
-    def search_docs(
-        self,
-        query: str,
-        *,
-        limit: int = 10,
-        doc_roots: list[str | Path] | None = None,
-        cache_dir: str | Path | None = None,
-        rebuild_index: bool = False,
-        progress: Callable[[str], None] | None = None,
-    ) -> dict[str, object]:
-        """Search installed Cadence documentation.
-
-        In SSH mode this discovers documentation roots on the remote Cadence
-        installation, builds a local SQLite index from remote metadata, and
-        reuses that index for later queries. In local mode it indexes
-        configured local doc roots directly.
-        """
-        from pathlib import Path as _Path
-        from virtuoso_bridge.runtime_paths import cache_dir as runtime_cache_dir
-        from virtuoso_bridge.virtuoso.docs_search import (
-            cache_remote_doc_matches,
-            find_remote_doc_matches,
-            remap_results_to_remote,
-            resolve_doc_roots,
-            search_docs,
-            search_remote_docs,
-        )
-        from virtuoso_bridge.virtuoso.skill_finder import SKILLFinder
-
-        safe_limit = max(limit, 0)
-        runner = self.docs_runner
-
-        if doc_roots:
-            roots = resolve_doc_roots(doc_roots)
-            cache_root = _Path(cache_dir).expanduser() if cache_dir else runtime_cache_dir("docs_search")
-            return {
-                "doc_roots": [str(root) for root in roots],
-                "results": search_docs(
-                    query,
-                    roots,
-                    cache_root=cache_root / self._skill_finder_cache_host(),
-                    limit=safe_limit,
-                    rebuild=rebuild_index,
-                    progress=progress,
-                ),
-            }
-
-        if runner is not None:
-            remote_roots = self._discover_remote_doc_roots(runner)
-            if not remote_roots:
-                return {"doc_roots": [], "results": []}
-
-            if cache_dir:
-                cache_root = _Path(cache_dir).expanduser()
-            else:
-                cache_root = runtime_cache_dir("docs_search")
-
-            try:
-                return {
-                    "doc_roots": remote_roots,
-                    "results": search_remote_docs(
-                        runner,
-                        query,
-                        remote_roots,
-                        cache_root=cache_root / self._skill_finder_cache_host(),
-                        limit=safe_limit,
-                        rebuild=rebuild_index,
-                    progress=progress,
-                    ),
-                }
-            except Exception as exc:
-                logger.warning("search_docs: remote index failed, falling back to candidate download: %s", exc)
-                matches = find_remote_doc_matches(runner, query, remote_roots, limit=safe_limit)
-                local_roots, root_map = cache_remote_doc_matches(
-                    runner,
-                    matches,
-                    cache_root / self._skill_finder_cache_host(),
-                )
-                results = search_docs(query, local_roots, limit=safe_limit)
-                return {
-                    "doc_roots": remote_roots,
-                    "results": remap_results_to_remote(results, root_map),
-                }
-
-        roots = resolve_doc_roots()
-        if not roots:
-            finder_root = SKILLFinder().discover(remote_runner=None)
-            if finder_root is not None:
-                roots = [finder_root.parent.parent.resolve()]
-        cache_root = _Path(cache_dir).expanduser() if cache_dir else runtime_cache_dir("docs_search")
-        return {
-            "doc_roots": [str(root) for root in roots],
-            "results": search_docs(
-                query,
-                roots,
-                cache_root=cache_root / self._skill_finder_cache_host(),
-                limit=safe_limit,
-                rebuild=rebuild_index,
-                    progress=progress,
-            ),
-        }
-
-    def doc_info(
-        self,
-        doc_roots: list[str | Path] | None = None,
-    ) -> dict[str, object]:
-        """Report version + structure facts for the configured doc roots.
-
-        In SSH mode this discovers documentation roots on the GUI/
-        documentation host and reads version/structure facts there. With
-        explicit *doc_roots* (or without a documentation runner) it
-        inspects local paths.
-
-        The payload schema is identical for every mode:
-        ``{"ok": bool, "doc_roots": [...]}``.
-        """
-        from virtuoso_bridge.virtuoso.docs_search import (
-            doc_root_info_local,
-            doc_root_info_remote,
-            resolve_doc_roots,
-        )
-        from virtuoso_bridge.virtuoso.skill_finder import SKILLFinder
-
-        if doc_roots:
-            roots = resolve_doc_roots(doc_roots)
-            return {
-                "ok": True,
-                "doc_roots": doc_root_info_local(roots),
-            }
-
-        runner = self.docs_runner
-        if runner is not None:
-            remote_roots = self._discover_remote_doc_roots(runner)
-            if not remote_roots:
-                return {"ok": True, "doc_roots": []}
-            return {
-                "ok": True,
-                "doc_roots": doc_root_info_remote(runner, remote_roots),
-            }
-
-        roots = resolve_doc_roots()
-        if not roots:
-            finder_root = SKILLFinder().discover(remote_runner=None)
-            if finder_root is not None:
-                roots = [finder_root.parent.parent.resolve()]
-        return {
-            "ok": True,
-            "doc_roots": doc_root_info_local(roots),
-        }
-
-
     # -- IL loading ---------------------------------------------------------
 
     def load_il(self, path: str | Path, timeout: int | None = None) -> VirtuosoResult:
@@ -2264,7 +1587,6 @@ let((result winName ciwNum)
 
     def _build_hello_payload(self) -> dict[str, Any]:
         nonce = secrets.token_hex(16)
-        self._pending_nonce = nonce
         payload: dict[str, Any] = {
             "proto": daemon_auth.PROTOCOL_VERSION,
             "nonce": nonce,
@@ -2520,7 +1842,6 @@ let((result winName ciwNum)
                 timeout=request_timeout,
                 **binding_fields,
             )
-        self._pending_nonce = nonce
         raw = self._exchange_payload(payload, deadline)
         if self._daemon_token and nonce:
             if raw[:1] == b"\x15" and raw[1:].startswith(b"AuthError"):
@@ -2578,6 +1899,7 @@ let((result winName ciwNum)
 
     def close(self) -> None:
         """Close the bridge. Tunnel cleanup is handled by SSHClient."""
+        self._closed = True
         if self._tunnel is not None:
             try:
                 self._tunnel.close()
@@ -2586,6 +1908,7 @@ let((result winName ciwNum)
 
     def __del__(self) -> None:
         try:
-            self.close()
+            if not self._closed:
+                self.close()
         except Exception:
             pass

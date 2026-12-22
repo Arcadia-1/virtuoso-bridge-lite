@@ -60,7 +60,7 @@ def main() -> int:
     dc_vdd = result.data.get("dc_VDD")
     dc_vo = result.data.get("dc_VO")
     if dc_vdd is not None:
-        print(f"\nDC operating point:")
+        print("\nDC operating point:")
         print(f"  VDD = {dc_vdd:.4f} V")
         if dc_vo is not None:
             print(f"  VO  = {dc_vo:.4f} V")
@@ -86,7 +86,7 @@ def main() -> int:
                 break
 
         expected_f3dB = 1.0 / (2 * math.pi * 1e3 * 50e-15)
-        print(f"\nAC frequency response:")
+        print("\nAC frequency response:")
         print(f"  Sweep: {freq[0]:.2e} – {freq[-1]:.2e} Hz ({len(freq)} points)")
         print(f"  |VO| at {freq[0]:.2e} Hz: {vo_mag[0]:.4f} ({vo_db[0]:.1f} dB)")
         print(f"  |VO| at {freq[-1]:.2e} Hz: {vo_mag[-1]:.4f} ({vo_db[-1]:.1f} dB)")
@@ -97,7 +97,7 @@ def main() -> int:
         # Plot frequency response
         _write_plot(freq, vo_db, f_3dB, OUT_DIR / "rc_filter_ac_response.png")
     else:
-        print(f"\nAC data not available")
+        print("\nAC data not available")
         print(f"  Signals: {sorted(result.data.keys())}")
 
     # Capacitance from AC current

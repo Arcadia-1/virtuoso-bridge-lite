@@ -15,7 +15,12 @@ from virtuoso_bridge.virtuoso.maestro.reader.state import (
     list_session_states,
 )
 from virtuoso_bridge.virtuoso.maestro.writer import run_and_wait
-from virtuoso_bridge.virtuoso.ops import escape_skill_string
+from virtuoso_bridge.virtuoso.ops import escape_skill_string, q
+from virtuoso_bridge.virtuoso.response import (
+    UNKNOWN_TRANSPORT_MARKERS,
+    error_text,
+    transport_outcome_unknown,
+)
 from virtuoso_bridge.virtuoso.skill_output import parse_sexpr
 
 if TYPE_CHECKING:
@@ -32,11 +37,6 @@ _OPTIONS_TAG = "VB_MAESTRO_MC_OPTIONS_V2"
 _MUTATION_TAG = "VB_MAESTRO_MC_CONFIG_V2"
 _RUN_MODE_TAG = "VB_MAESTRO_MC_RUN_MODE_V2"
 _EXPORT_TAG = "VB_MAESTRO_MC_EXPORT_V1"
-_UNKNOWN_TRANSPORT_MARKERS = (
-    "socket timeout",
-    "socket error",
-    "connection refused",
-)
 _DEFAULTS = {
     "mcmethod": "all",
     "mcnumpoints": "100",
@@ -223,10 +223,6 @@ def _require_skill_text(value: str, label: str) -> str:
     return value
 
 
-def _skill_string(value: str) -> str:
-    return f'"{escape_skill_string(value)}"'
-
-
 def _module_summary(module_filter: MonteCarloModuleFilter | None) -> str:
     if module_filter is None:
         return ""
@@ -258,28 +254,6 @@ def _run_option_values(config: MonteCarloConfig) -> dict[str, str]:
     return options
 
 
-def _result_errors(result) -> str:
-    return "; ".join(getattr(result, "errors", []) or [])
-
-
-def _transport_outcome_unknown(result) -> bool:
-    metadata = getattr(result, "metadata", None)
-    if isinstance(metadata, dict):
-        if (
-            metadata.get("outcome") == "not_started"
-            or metadata.get("request_sent") is False
-        ):
-            return False
-        if metadata.get("outcome") == "unknown":
-            return True
-        if metadata.get("request_handle") and not getattr(result, "ok", False):
-            return True
-    detail = _result_errors(result).lower()
-    return not getattr(result, "ok", False) and any(
-        marker in detail for marker in _UNKNOWN_TRANSPORT_MARKERS
-    )
-
-
 def _exception_outcome_unknown(exc: Exception) -> bool:
     for attr in ("result", "virtuoso_result"):
         res = getattr(exc, attr, None)
@@ -290,12 +264,12 @@ def _exception_outcome_unknown(exc: Exception) -> bool:
                 or metadata.get("request_sent") is False
             ):
                 return False
-            if _transport_outcome_unknown(res):
+            if transport_outcome_unknown(res):
                 return True
     if isinstance(exc, TimeoutError):
         return True
     detail = str(exc).lower()
-    return any(marker in detail for marker in _UNKNOWN_TRANSPORT_MARKERS)
+    return any(marker in detail for marker in UNKNOWN_TRANSPORT_MARKERS)
 
 
 def _options_probe_skill(session: str) -> str:
@@ -478,7 +452,7 @@ def get_monte_carlo_config(
     if not getattr(result, "ok", False) or getattr(result, "errors", []):
         raise MaestroMonteCarloError(
             "Monte Carlo options probe execution failed"
-            + (f": {_result_errors(result)}" if _result_errors(result) else ".")
+            + (f": {error_text(result)}" if error_text(result) else ".")
         )
     _, config = _parse_options_payload((getattr(result, "output", "") or "").strip())
     return config
@@ -518,7 +492,7 @@ def _configuration_matches(actual: MonteCarloConfig, requested: MonteCarloConfig
 
 
 def _mutation_skill(session: str, config: MonteCarloConfig, *, save: bool) -> str:
-    sq = _skill_string(session)
+    sq = q(session)
     lines = [
         "prog((vbProbe vbSdb vbActive vbHandle)",
         "  unless(isCallable('maeSetCurrentRunMode)",
@@ -546,13 +520,13 @@ def _mutation_skill(session: str, config: MonteCarloConfig, *, save: bool) -> st
         "  vbActive=car(vbProbe)",
     ]
     for name, value in _run_option_values(config).items():
-        option_name = _skill_string(name)
+        option_name = q(name)
         lines.extend([
             f'  vbProbe=errset(axlPutRunOption(vbActive "{MC_RUN_MODE}" {option_name}))',
             "  unless(vbProbe && car(vbProbe)",
             f'    return(list("{_MUTATION_TAG}" "put_error" {option_name})))',
             "  vbHandle=car(vbProbe)",
-            f'  vbProbe=errset(axlSetRunOptionValue(vbHandle {_skill_string(value)}))',
+            f'  vbProbe=errset(axlSetRunOptionValue(vbHandle {q(value)}))',
             "  unless(vbProbe && car(vbProbe)",
             f'    return(list("{_MUTATION_TAG}" "set_error" {option_name})))',
         ])
@@ -632,13 +606,13 @@ def configure_monte_carlo(
         mutation_exception = exc
 
     uncertain = mutation_exception is not None or (
-        mutation is not None and _transport_outcome_unknown(mutation)
+        mutation is not None and transport_outcome_unknown(mutation)
     )
     if mutation is not None and not uncertain:
         if not getattr(mutation, "ok", False) or getattr(mutation, "errors", []):
             raise MaestroMonteCarloError(
                 "Monte Carlo configuration execution failed"
-                + (f": {_result_errors(mutation)}" if _result_errors(mutation) else ".")
+                + (f": {error_text(mutation)}" if error_text(mutation) else ".")
             )
         _parse_tagged_ok(
             (getattr(mutation, "output", "") or "").strip(),
@@ -660,7 +634,7 @@ def configure_monte_carlo(
         and after_run_mode == MC_RUN_MODE
     )
     if uncertain:
-        detail = str(mutation_exception) if mutation_exception else _result_errors(mutation)
+        detail = str(mutation_exception) if mutation_exception else error_text(mutation)
         if not matches:
             raise MaestroMonteCarloOutcomeUnknown(
                 "Monte Carlo configuration outcome is unknown after transport failure; "
@@ -694,7 +668,7 @@ def _get_run_mode(client: "VirtuosoClient", session: str, *, timeout: float) -> 
     expression = f'''prog((vbProbe)
   unless(isCallable('maeGetCurrentRunMode)
     return(list("{_RUN_MODE_TAG}" "unsupported" "maeGetCurrentRunMode")))
-  vbProbe=errset(maeGetCurrentRunMode(?session {_skill_string(session)}))
+  vbProbe=errset(maeGetCurrentRunMode(?session {q(session)}))
   unless(vbProbe && car(vbProbe)
     return(list("{_RUN_MODE_TAG}" "probe_error" "maeGetCurrentRunMode")))
   return(list("{_RUN_MODE_TAG}" "ok" car(vbProbe)))
@@ -703,7 +677,7 @@ def _get_run_mode(client: "VirtuosoClient", session: str, *, timeout: float) -> 
     if not getattr(result, "ok", False) or getattr(result, "errors", []):
         raise MaestroMonteCarloError(
             "Could not read Maestro run mode"
-            + (f": {_result_errors(result)}" if _result_errors(result) else ".")
+            + (f": {error_text(result)}" if error_text(result) else ".")
         )
     value = parse_sexpr((getattr(result, "output", "") or "").strip())
     if (not isinstance(value, list) or len(value) != 3
@@ -767,17 +741,17 @@ def export_monte_carlo_results(
     history = _require_name(history, "history")
     output_path = _require_name(output_path, "output_path")
     parts = [
-        f"axlWriteMonteCarloResultsCSV({_skill_string(session)}",
-        _skill_string(history),
+        f"axlWriteMonteCarloResultsCSV({q(session)}",
+        q(history),
     ]
     if test:
-        parts.extend(("?testName", _skill_string(_require_name(test, "test"))))
+        parts.extend(("?testName", q(_require_name(test, "test"))))
     if corner:
-        parts.extend(("?cornerName", _skill_string(_require_name(corner, "corner"))))
+        parts.extend(("?cornerName", q(_require_name(corner, "corner"))))
     # IC6.1.8's installed reference table says ``?outputName``, but the
     # executable API and the example on that same page require
     # ``?outputPath``.  The latter is also the semantically correct keyword.
-    parts.extend(("?outputPath", _skill_string(output_path)))
+    parts.extend(("?outputPath", q(output_path)))
     call = " ".join(parts) + ")"
     expression = f'''prog((vbProbe)
   unless(isCallable('axlWriteMonteCarloResultsCSV)
@@ -793,7 +767,7 @@ def export_monte_carlo_results(
     if not getattr(result, "ok", False) or getattr(result, "errors", []):
         raise MaestroMonteCarloError(
             "Monte Carlo CSV export failed"
-            + (f": {_result_errors(result)}" if _result_errors(result) else ".")
+            + (f": {error_text(result)}" if error_text(result) else ".")
         )
     _parse_tagged_ok(
         (getattr(result, "output", "") or "").strip(),

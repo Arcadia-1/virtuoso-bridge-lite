@@ -93,7 +93,7 @@ def main() -> int:
     r = client.execute_skill(f"{cv}~>instances~>name")
     print(f"[schematic] {lib}/{cell}/schematic")
     print(f"  Instances: {r.output}")
-    print(f"  V0: vdc=0, acm=1 | R0: r=1k | C0: c=c_val | Pin: OUT")
+    print("  V0: vdc=0, acm=1 | R0: r=1k | C0: c=c_val | Pin: OUT")
 
     # --- Create Maestro ---
     print("[maestro] Creating setup...")
@@ -115,10 +115,10 @@ def main() -> int:
     client.maestro.save_setup(lib, cell, session=session)
     client.maestro.close_session(session)
     print(f"[maestro] {lib}/{cell}/maestro")
-    print(f"  Test: AC | Analysis: ac 1Hz-10GHz, 20pts/dec")
-    print(f"  Outputs: Vout (net /OUT), BW (bandwidth expr)")
-    print(f"  Spec: BW > 1GHz")
-    print(f"  Sweep: c_val = 1p, 100f")
+    print("  Test: AC | Analysis: ac 1Hz-10GHz, 20pts/dec")
+    print("  Outputs: Vout (net /OUT), BW (bandwidth expr)")
+    print("  Spec: BW > 1GHz")
+    print("  Sweep: c_val = 1p, 100f")
     print()
     print(f"[next] python 06b_rc_simulate_and_read.py {lib} {cell}")
     return 0

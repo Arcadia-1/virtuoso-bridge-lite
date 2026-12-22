@@ -6,16 +6,10 @@ import re
 from typing import Any
 
 from virtuoso_bridge.virtuoso.skill_output import (
+    decode_skill_output,
     _is_single_complete_skill_string,
     parse_sexpr,
 )
-
-
-def _decode_skill_output(raw: str) -> str:
-    text = (raw or "").strip()
-    if _is_single_complete_skill_string(text):
-        return parse_sexpr(text)
-    return text
 
 
 def _decode_skill_string(value: Any) -> Any:
@@ -45,7 +39,7 @@ def _parse_skill_point_list(value: str) -> list[tuple[float, float]] | None:
 
 def parse_layout_geometry_output(raw: str) -> list[dict[str, Any]]:
     """Parse the line-oriented geometry dump returned by ``layout_read_geometry``."""
-    decoded = _decode_skill_output(raw)
+    decoded = decode_skill_output(raw)
     if decoded.lstrip().startswith("ERROR:"):
         raise ValueError(decoded.strip())
     objects: list[dict[str, Any]] = []

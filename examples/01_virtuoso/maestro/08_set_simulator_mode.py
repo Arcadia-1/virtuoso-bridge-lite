@@ -173,10 +173,10 @@ def main() -> int:
         print(f"[2/4] set_simulator_mode({test=}, {mode=})")
         set_simulator_mode(client, session, test, mode)
 
-        print(f"[3/4] save setup (persist uniMode/spectreXPreset)")
+        print("[3/4] save setup (persist uniMode/spectreXPreset)")
         client.maestro.save_setup(lib, cell, session=session)
 
-        print(f"[4/4] verify persisted mode:")
+        print("[4/4] verify persisted mode:")
         uni, preset = read_simulator_mode(client, session, test)
         print(f"       uniMode={uni!r}, spectreXPreset={preset!r}")
         _assert_mode_applied((uni, preset), mode)

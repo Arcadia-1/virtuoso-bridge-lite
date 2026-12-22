@@ -9,6 +9,7 @@ import hashlib
 import logging
 import os
 import posixpath
+import queue
 import shlex
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 
 logger = logging.getLogger(__name__)
@@ -481,3 +482,19 @@ def discard_stage(stage_path: Path) -> None:
     """Remove a transfer staging directory when it exists."""
     if stage_path.exists():
         shutil.rmtree(stage_path, ignore_errors=True)
+
+
+def drain_stream(
+    stream: Any,
+    chunks: list[bytes],
+    failures: "queue.Queue[BaseException]",
+) -> None:
+    """Collect a binary stream until it ends; report a read failure instead of raising."""
+    try:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                return
+            chunks.append(chunk)
+    except BaseException as exc:  # noqa: BLE001 - runs in a reader thread
+        failures.put(exc)

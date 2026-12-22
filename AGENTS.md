@@ -69,6 +69,7 @@ Run proportionate tests in the project environment:
 
 ```bash
 uv run --extra dev pytest
+uvx ruff check .
 ```
 
 Check `pyproject.toml` and `.github/workflows/tests.yml` for the current test

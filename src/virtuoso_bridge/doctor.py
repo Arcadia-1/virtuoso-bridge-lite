@@ -308,10 +308,10 @@ class DoctorContext:
 
     def running_install_root(self) -> Optional[str]:
         """Install root of the connected Virtuoso, for documentation discovery."""
-        from virtuoso_bridge.virtuoso.basic.bridge import _install_root_from_skill_output
+        from virtuoso_bridge.virtuoso.docs_lookup import install_root_from_skill_output
 
         output, _reason = self.skill("cdsGetInstPath()")
-        return _install_root_from_skill_output(output) if output else None
+        return install_root_from_skill_output(output) if output else None
 
     def close(self) -> None:
         if self._ssh is not None:

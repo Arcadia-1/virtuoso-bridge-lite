@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     time = result.data.get("time", [])
     vout = result.data.get("VOUT", [])
     if time and vout:
-        print(f"\n[Preview] First 5 time points (s) and VOUT (V):")
+        print("\n[Preview] First 5 time points (s) and VOUT (V):")
         for t, v in zip(time[:5], vout[:5]):
             print(f"  t={t:.3e}  VOUT={v:.4f}")
 

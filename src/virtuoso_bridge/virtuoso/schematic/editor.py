@@ -15,9 +15,10 @@ Usage:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Mapping
+from typing import Mapping
 
 from virtuoso_bridge.virtuoso.editor import (
+    CellviewEditor,
     EDITOR_CV,
     ensure_operation_response,
     redraw_editor_windows,
@@ -32,44 +33,20 @@ from virtuoso_bridge.virtuoso.schematic.ops import (
     schematic_label_instance_term,
 )
 
-if TYPE_CHECKING:
-    from virtuoso_bridge import VirtuosoClient
-
 # Body terminal names seen across PDKs, tried case-insensitively after "B".
 _BODY_TERMINAL_ALIASES = ("BULK", "BODY", "SUB")
 
 
-class SchematicEditor:
+class SchematicEditor(CellviewEditor):
     """Context manager: open cellview → accumulate commands → check → save."""
 
-    def __init__(
-        self,
-        client: VirtuosoClient,
-        lib: str,
-        cell: str,
-        view: str = "schematic",
-        mode: str = "a",
-        timeout: int = 60,
-        keep_open: bool = False,
-    ) -> None:
-        self.client = client
-        self.keep_open = keep_open
-        self.lib = lib
-        self.cell = cell
-        self.view = view
-        self.mode = mode
-        self.timeout = timeout
-        self.commands: list[str] = []
+    default_view = "schematic"
 
     def __enter__(self) -> SchematicEditor:
         self.commands.append(open_cell_view(self.lib, self.cell, view=self.view, mode=self.mode))
         self.commands.append(require_editor_cellview(self.lib, self.cell, self.view))
         self.commands.append(remember_editor_cellview(opened=True))
         return self
-
-    def add(self, skill_cmd: str) -> None:
-        """Append a SKILL command to the batch."""
-        self.commands.append(skill_cmd)
 
     def add_net_label_to_transistor(
         self,

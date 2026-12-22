@@ -20,12 +20,10 @@ Usage (remote mode, via VirtuosoClient)::
 from __future__ import annotations
 
 import enum
-import os
 import re
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
 
 from .parser import SkillEntry, parse_fnd_directory
 
@@ -42,15 +40,6 @@ class SearchMode(enum.Enum):
     SUFFIX = "suffix"  # Name ends with query
     EXACT = "exact"  # Exact name match
     REGEX = "regex"  # Regular expression match
-
-
-@dataclass
-class SearchOptions:
-    """Options for a SKILL Finder search."""
-
-    mode: SearchMode = SearchMode.FUZZY
-    limit: int = 50
-    case_sensitive: bool = False
 
 
 @dataclass

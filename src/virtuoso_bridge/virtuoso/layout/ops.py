@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import Iterable
 
 from virtuoso_bridge.virtuoso.ops import (
-    close_current_cellview,
     default_view_type_for,
     escape_skill_string,
 )
 
-from virtuoso_bridge.virtuoso.ops import clear_current_layout  # re-export
+from virtuoso_bridge.virtuoso.ops import (  # noqa: F401  re-exported
+    clear_current_layout,
+    close_current_cellview,
+)
 
 def _lpp_expr(layer: str, purpose: str) -> str:
     """Render a layer-purpose pair in the string form expected by palette APIs."""

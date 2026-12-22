@@ -16,7 +16,7 @@ from tests.test_maestro_read_results import NO_VALUE_CSV, SAMPLE_CSV, SINGLE_POI
 from virtuoso_bridge.virtuoso.maestro.reader.runs import NoResults, _parse_detail_csv, read_results
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("compact_mcp", ROOT / "mcp_server.py")
+spec = importlib.util.spec_from_file_location("compact_mcp", ROOT / "src" / "virtuoso_bridge" / "mcp_server.py")
 mcp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mcp)
 

@@ -109,6 +109,3 @@ def html_to_plain_text(html: str) -> str:
         italic_symbol="_",
     ).strip()
 
-
-def get_all_indexed_files(tgf_entries: dict[str, MoreInfoEntry]) -> set[str]:
-    return {entry.file_path for entry in tgf_entries.values()}

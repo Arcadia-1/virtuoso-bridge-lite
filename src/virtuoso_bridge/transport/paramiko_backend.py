@@ -27,6 +27,7 @@ from virtuoso_bridge.transport.transfer import (
     TarUploadPlan,
     TextUploadPlan,
     discard_stage,
+    drain_stream,
     install_staged_item,
     install_staged_path,
 )
@@ -168,21 +169,6 @@ def _windows_no_window_kwargs() -> dict[str, Any]:
         "close_fds": True,
         "startupinfo": startupinfo,
     }
-
-
-def _read_stream(
-    stream: Any,
-    chunks: list[bytes],
-    failures: "queue.Queue[BaseException]",
-) -> None:
-    try:
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                return
-            chunks.append(chunk)
-    except BaseException as exc:  # noqa: BLE001
-        failures.put(exc)
 
 
 def _send_stream_to_channel(
@@ -1396,12 +1382,12 @@ class ParamikoSessionBackend:
                     remote_stderr: list[bytes] = []
                     local_stderr: list[bytes] = []
                     local_stderr_worker = threading.Thread(
-                        target=_read_stream,
+                        target=drain_stream,
                         args=(tar_process.stderr, local_stderr, failures),
                         daemon=True,
                     )
                     remote_stderr_worker = threading.Thread(
-                        target=_read_stream,
+                        target=drain_stream,
                         args=(remote_stderr_file, remote_stderr, failures),
                         daemon=True,
                     )
@@ -1419,7 +1405,7 @@ class ParamikoSessionBackend:
                         ),
                         local_stderr_worker,
                         threading.Thread(
-                            target=_read_stream,
+                            target=drain_stream,
                             args=(remote_stdout_file, remote_stdout, failures),
                             daemon=True,
                         ),
@@ -1513,12 +1499,12 @@ class ParamikoSessionBackend:
                     remote_stderr: list[bytes] = []
                     local_stderr: list[bytes] = []
                     remote_stderr_worker = threading.Thread(
-                        target=_read_stream,
+                        target=drain_stream,
                         args=(remote_stderr_file, remote_stderr, failures),
                         daemon=True,
                     )
                     local_stderr_worker = threading.Thread(
-                        target=_read_stream,
+                        target=drain_stream,
                         args=(tar_process.stderr, local_stderr, failures),
                         daemon=True,
                     )

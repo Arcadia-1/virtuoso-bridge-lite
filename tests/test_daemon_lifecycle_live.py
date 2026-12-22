@@ -1,7 +1,8 @@
 """Opt-in isolated Virtuoso exit tests; never stop an existing user session.
 
 Use the existing Cadence environment and set VB_RUN_LIFECYCLE_TESTS=1 and
-VB_TEST_VIRTUOSO=/path/to/virtuoso. Artifacts use pytest's temporary directory.
+VB_TEST_VIRTUOSO=/path/to/virtuoso. VB_TEST_WORKER_PYTHON runs the daemon on
+another interpreter, such as Python 2.7. Artifacts use pytest's temporary directory.
 """
 
 from importlib import resources
@@ -24,6 +25,10 @@ pytestmark = pytest.mark.skipif(
     os.getenv("VB_RUN_LIFECYCLE_TESTS") != "1" or sys.platform != "linux",
     reason="set VB_RUN_LIFECYCLE_TESTS=1 and VB_TEST_VIRTUOSO for Linux live tests",
 )
+
+
+# Virtuoso starts in twenty seconds on an idle host, far slower on a busy one.
+START_TIMEOUT = 180
 
 
 def _wait(predicate, timeout=30):
@@ -56,6 +61,11 @@ def sessions(tmp_path):
         (cwd / "cds.lib").write_text("")
         resource = Path(resource_dir) if resource_dir else resources.files("virtuoso_bridge.virtuoso.basic.resources")
         skill = str(resource.joinpath("ramic_bridge.il"))
+        worker = os.getenv("VB_TEST_WORKER_PYTHON", sys.executable)
+        daemon = Path(str(resource.joinpath("ramic_bridge_daemon.py")))
+        if not daemon.is_file():  # a bundle with one daemon per Python version
+            major = "27" if "python2" in Path(worker).name else "3"
+            daemon = daemon.with_name("ramic_bridge_daemon_%s.py" % major)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
@@ -72,8 +82,9 @@ def sessions(tmp_path):
         startup = work / "startup.il"
         startup.write_text(f"load({json.dumps(skill)})\n")
         env = dict(os.environ, RB_PORT=str(port), RB_TOKEN_PATH=str(token_path),
-                   RB_IDENTITY_PATH=str(identity), RB_PYTHON_PATH=sys.executable,
-                   RB_DAEMON_PATH=str(resource.joinpath("ramic_bridge_daemon_3.py")),
+                   RB_IDENTITY_PATH=str(identity),
+                   RB_PYTHON_PATH=worker,
+                   RB_DAEMON_PATH=str(daemon),
                    RB_LOG_ENABLED="1", RB_LOG_PATH=str(work / "bridge.log"))
         env["RB_AUTO_PORT"] = "1" if automatic else "0"
         env["RB_LISTEN_ALL"] = "1" if listen_all else "0"
@@ -106,12 +117,12 @@ def sessions(tmp_path):
                 if item.get("virtuoso_pid"):
                     return [r for r in rows if r["pid"] == item["virtuoso_pid"]]
                 return [r for r in rows if r["instance"] not in prior]
-            _wait(lambda: len(records()) == 1)
+            _wait(lambda: len(records()) == 1, START_TIMEOUT)
             record = records()[0]
             daemon_pid, port = record["daemon_pid"], record["port"]
             token = daemon_auth.read_local_token(token_path)
         else:
-            _wait(lambda: identity.exists() and "pid=" in identity.read_text())
+            _wait(lambda: identity.exists() and "pid=" in identity.read_text(), START_TIMEOUT)
             daemon_pid = int(dict(line.split("=", 1) for line in identity.read_text().splitlines())["pid"])
         ipc_pid = int(Path(f"/proc/{daemon_pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
         item["pids"].extend([daemon_pid, ipc_pid])

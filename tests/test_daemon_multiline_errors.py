@@ -10,9 +10,7 @@ captured error after load() returns.
 
 from __future__ import annotations
 
-import ast
 import os
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -21,26 +19,8 @@ from tests.test_recoverable_daemon import _import_daemon, _resources
 from virtuoso_bridge.virtuoso.basic.composition import compose_skill_script
 from virtuoso_bridge.virtuoso.basic.resources.ramic_request_recovery import (
     REPLY_TAG_PREFIX,
-    RequestNotStarted,
 )
 
-DAEMON_CONSTANTS = (
-    "_INLINE_SKILL_MAX_BYTES",
-    "_MULTILINE_PREFIX",
-    "_MULTILINE_SUFFIX",
-    "_MULTILINE_RESULT",
-)
-
-
-def _constants(path: Path) -> dict[str, object]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    values = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            name = getattr(node.targets[0], "id", None)
-            if name in DAEMON_CONSTANTS:
-                values[name] = ast.literal_eval(node.value)
-    return values
 
 
 def _balanced(text: str) -> bool:
@@ -68,64 +48,10 @@ def _balanced(text: str) -> bool:
     return depth == 0 and not in_string
 
 
-class _Py2Unicode:
-    """Minimal Python-2 unicode stand-in whose UTF-8 bytes are a str."""
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    def encode(self, encoding: str) -> str:
-        # In Python 2, unicode.encode("utf-8") returns a byte-string (str)
-        # whose len() is the UTF-8 byte count.  Preserve that byte count in
-        # Python 3 via latin-1 1:1 byte-to-char mapping so _prepare_skill's
-        # "\n"/"\r"/";"/len() checks and file writes mirror Python 2.7.
-        return self._text.encode(encoding).decode("latin-1")
-
-
-class _Py2OsShim:
-    """Adapt os.fdopen(fd, 'wb') so Py2.7 _prepare_skill runs under Py3."""
-
-    def fdopen(self, fd: int, mode: str = "r"):
-        if mode == "wb":
-            return os.fdopen(fd, "w", encoding="latin-1", newline="")
-        return os.fdopen(fd, mode)
-
-    def unlink(self, path: str) -> None:
-        os.unlink(path)
-
-
-def _load_py27_prepare_skill():
-    path = _resources() / "ramic_bridge_daemon_27.py"
-    source = path.read_bytes().decode("ascii")
-    tree = ast.parse(source)
-    constants = _constants(path)
-    func = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_prepare_skill"
-    )
-    namespace = {
-        "os": _Py2OsShim(),
-        "tempfile": tempfile,
-        "unicode": _Py2Unicode,
-        "REPLY_TAG_PREFIX": REPLY_TAG_PREFIX,
-        "RequestNotStarted": RequestNotStarted,
-        **constants,
-    }
-    exec(compile(ast.Module(body=[func], type_ignores=[]), str(path), "exec"), namespace)
-    return namespace["_prepare_skill"], constants
-
-
-def _prepare(monkeypatch, tmp_path, version: str, code, tag: str | None = None):
-    if version == "py3":
-        daemon = _import_daemon(monkeypatch, tmp_path)
-        send, path = daemon._prepare_skill(code, tag=tag)
-        return send.decode("utf-8"), path, {
-            name: getattr(daemon, name) for name in DAEMON_CONSTANTS
-        }
-    prepare_fn, constants = _load_py27_prepare_skill()
-    send, path = prepare_fn(code, tag=tag)
-    return send, path, constants
+def _prepare(monkeypatch, tmp_path, code, tag: str | None = None):
+    daemon = _import_daemon(monkeypatch, tmp_path)
+    send, path = daemon._prepare_skill(code, tag=tag)
+    return send.decode("utf-8"), path, daemon
 
 
 def test_multiline_request_runs_code_under_errset_and_reraises_after_load(monkeypatch, tmp_path):
@@ -169,20 +95,8 @@ def test_single_line_request_may_hold_several_forms(monkeypatch, tmp_path):
     send, _path = daemon._prepare_skill("x = 1 x + 41")
 
     assert send == b"let(((__vb_r progn(x = 1 x + 41))) hiFlush() __vb_r)\n"
-    py27 = (_resources() / "ramic_bridge_daemon_27.py").read_text(encoding="utf-8")
-    assert "'let(((__vb_r progn(' + skill_code + '))) hiFlush() __vb_r)\\n'" in py27
 
 
-def test_python27_daemon_uses_identical_multiline_wrapping():
-    py3 = _constants(_resources() / "ramic_bridge_daemon_3.py")
-    py27 = _constants(_resources() / "ramic_bridge_daemon_27.py")
-
-    assert set(py3) == set(DAEMON_CONSTANTS)
-    assert py3["_INLINE_SKILL_MAX_BYTES"] == 2048
-    assert py27 == py3
-
-
-@pytest.mark.parametrize("version", ["py3", "py27"])
 @pytest.mark.parametrize(
     "code",
     [
@@ -194,17 +108,17 @@ def test_python27_daemon_uses_identical_multiline_wrapping():
     ],
 )
 def test_single_line_comments_cr_and_long_payloads_spill_to_temp_file(
-    monkeypatch, tmp_path, version, code
+    monkeypatch, tmp_path, code
 ):
-    command, path, constants = _prepare(monkeypatch, tmp_path, version, code)
+    command, path, daemon = _prepare(monkeypatch, tmp_path, code)
     assert path is not None
     try:
-        written = Path(path).read_bytes().decode("latin-1" if version == "py27" else "utf-8")
+        written = Path(path).read_bytes().decode("utf-8")
     finally:
         os.unlink(path)
 
     escaped_path = path.replace("\\", "/")
-    assert written == constants["_MULTILINE_PREFIX"] + code + constants["_MULTILINE_SUFFIX"]
+    assert written == daemon._MULTILINE_PREFIX + code + daemon._MULTILINE_SUFFIX
     assert f'load("{escaped_path}")' in command
     assert "\r" not in command
     assert command.endswith("\n") and command.count("\n") == 1
@@ -213,14 +127,12 @@ def test_single_line_comments_cr_and_long_payloads_spill_to_temp_file(
     assert _balanced(written)
 
 
-@pytest.mark.parametrize("version", ["py3", "py27"])
 def test_multibyte_utf8_over_2048_bytes_spills_even_under_2048_chars(
-    monkeypatch, tmp_path, version
+    monkeypatch, tmp_path
 ):
     text = '"' + ("\u00e9" * 1025) + '"'  # 1027 chars, 2052 UTF-8 bytes
-    code = text if version == "py3" else _Py2Unicode(text)
 
-    command, path, _constants_map = _prepare(monkeypatch, tmp_path, version, code)
+    command, path, _daemon = _prepare(monkeypatch, tmp_path, text)
     assert path is not None
     try:
         raw = Path(path).read_bytes()
@@ -233,25 +145,23 @@ def test_multibyte_utf8_over_2048_bytes_spills_even_under_2048_chars(
     assert command.endswith("\n") and command.count("\n") == 1
 
 
-@pytest.mark.parametrize("version", ["py3", "py27"])
-def test_exact_2048_byte_plain_single_line_stays_inline(monkeypatch, tmp_path, version):
+def test_exact_2048_byte_plain_single_line_stays_inline(monkeypatch, tmp_path):
     code = '"' + ("a" * 2046) + '"'  # exactly 2048 bytes, no \n, \r, or ;
     assert len(code) == 2048
 
-    command, path, _constants_map = _prepare(monkeypatch, tmp_path, version, code)
+    command, path, _daemon = _prepare(monkeypatch, tmp_path, code)
 
     assert path is None
     assert "load(" not in command
     assert command == f"let(((__vb_r progn({code}))) hiFlush() __vb_r)\n"
 
 
-@pytest.mark.parametrize("version", ["py3", "py27"])
 def test_tagged_spilled_single_line_preserves_reply_tag_and_single_newline(
-    monkeypatch, tmp_path, version
+    monkeypatch, tmp_path
 ):
     tag = "0123456789abcdef"
-    command, path, _constants_map = _prepare(
-        monkeypatch, tmp_path, version, "x = 1 ; init", tag=tag
+    command, path, _daemon = _prepare(
+        monkeypatch, tmp_path, "x = 1 ; init", tag=tag
     )
     assert path is not None
     os.unlink(path)

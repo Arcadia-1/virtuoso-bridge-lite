@@ -19,7 +19,7 @@ import re
 
 from virtuoso_bridge import VirtuosoClient
 
-from .state import get_session_state, parse_maestro_title
+from .state import get_session_state
 
 
 # A history is anchored by its .rdb metadata file (any user-given name —
@@ -29,29 +29,6 @@ from .state import get_session_state, parse_maestro_title
 _HISTORY_RDB_RE = re.compile(r"^(?!\.)[^/\\]+\.rdb$")
 _HISTORY_COMPANION_RE = re.compile(r"^(?!\.)([^/\\]+)\.(?:log|msg\.db)$")
 _HISTORY_DIR_RE = re.compile(r"^(Interactive|MonteCarlo)\.[0-9]+(?:\.[A-Z]{2,4})?$")
-
-
-def _parse_mae_title(titles) -> dict:
-    """Return parsed fields from the first maestro-shaped title, or
-    ``{}`` if none match.
-
-    Title shape: ``ADE {Assembler|Explorer} {Editing|Reading}: LIB CELL VIEW[*]``
-    (trailing ``*`` = unsaved changes).  Fields:
-    ``application / lib / cell / view / mode / unsaved``.
-    """
-    for n in titles or ():
-        if not n:
-            continue
-        parsed = parse_maestro_title(n)
-        if parsed is None:
-            continue
-        return {
-            "application": parsed["application"],
-            "lib": parsed["lib"], "cell": parsed["cell"], "view": parsed["view"],
-            "mode": str(parsed["access"]).title(),
-            "unsaved": parsed["unsaved"],
-        }
-    return {}
 
 
 def _fetch_window_state(client: VirtuosoClient) -> dict:
@@ -78,21 +55,6 @@ def _fetch_window_state(client: VirtuosoClient) -> dict:
         "unsaved":      state.unsaved,
         "state":        state.model_dump(mode="json"),
     }
-
-
-def _history_name_for_file(fname: str) -> str | None:
-    """Return the history name a file belongs to, or None if it's not a
-    history artifact.  Recognises ``<name>.rdb`` anchors, companion
-    ``.log`` / ``.msg.db`` files (excluding dotfiles and path separators),
-    and bare ``Interactive.N`` / ``MonteCarlo.N`` directories."""
-    if _HISTORY_RDB_RE.match(fname):
-        return fname[:-4]   # strip .rdb
-    companion = _HISTORY_COMPANION_RE.match(fname)
-    if companion:
-        return companion.group(1)
-    if _HISTORY_DIR_RE.match(fname):
-        return fname
-    return None
 
 
 def natural_sort_histories(hist_files: list[str]) -> list[str]:

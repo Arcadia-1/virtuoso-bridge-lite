@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, ConfigDict
 
 from virtuoso_bridge.virtuoso.ops import escape_skill_string
+from virtuoso_bridge.virtuoso.response import error_text, transport_outcome_unknown
 from virtuoso_bridge.virtuoso.skill_output import parse_sexpr
 
 if TYPE_CHECKING:
@@ -19,11 +20,6 @@ if TYPE_CHECKING:
 
 _HISTORY_TAG = "VB_MAESTRO_HISTORY_V1"
 _LOCK_TAG = "VB_MAESTRO_HISTORY_LOCK_V1"
-_UNKNOWN_TRANSPORT_MARKERS = (
-    "socket timeout",
-    "socket error",
-    "connection refused",
-)
 
 
 class MaestroHistoryError(RuntimeError):
@@ -132,10 +128,6 @@ def _set_history_lock_skill(session: str, history: str, locked: bool) -> str:
 )'''
 
 
-def _result_errors(result) -> str:
-    return "; ".join(getattr(result, "errors", []) or [])
-
-
 def _parse_history_payload(raw: str) -> list[MaestroHistory]:
     value = parse_sexpr(raw)
     if not isinstance(value, list) or len(value) != 3 or value[0] != _HISTORY_TAG:
@@ -182,24 +174,6 @@ def _parse_lock_payload(raw: str) -> bool:
     return payload is True
 
 
-def _transport_outcome_unknown(result) -> bool:
-    metadata = getattr(result, "metadata", None)
-    if isinstance(metadata, dict):
-        if (
-            metadata.get("outcome") == "not_started"
-            or metadata.get("request_sent") is False
-        ):
-            return False
-        if metadata.get("outcome") == "unknown":
-            return True
-        if metadata.get("request_handle") and not getattr(result, "ok", False):
-            return True
-    detail = _result_errors(result).lower()
-    return not getattr(result, "ok", False) and any(
-        marker in detail for marker in _UNKNOWN_TRANSPORT_MARKERS
-    )
-
-
 def list_histories(
     client: "VirtuosoClient", session: str, *, timeout: float = 30,
 ) -> list[MaestroHistory]:
@@ -209,7 +183,7 @@ def list_histories(
     if not getattr(result, "ok", False):
         raise MaestroHistoryError(
             "Maestro history probe execution failed"
-            + (f": {_result_errors(result)}" if _result_errors(result) else ".")
+            + (f": {error_text(result)}" if error_text(result) else ".")
         )
     return _parse_history_payload((getattr(result, "output", "") or "").strip())
 
@@ -271,13 +245,13 @@ def set_history_lock(
         mutation_exception = exc
 
     uncertain_transport = mutation_exception is not None or (
-        mutation is not None and _transport_outcome_unknown(mutation)
+        mutation is not None and transport_outcome_unknown(mutation)
     )
     if mutation is not None and not uncertain_transport:
         if not getattr(mutation, "ok", False):
             raise MaestroHistoryError(
                 "maeSetHistoryLock execution failed"
-                + (f": {_result_errors(mutation)}" if _result_errors(mutation) else ".")
+                + (f": {error_text(mutation)}" if error_text(mutation) else ".")
             )
         if not _parse_lock_payload((getattr(mutation, "output", "") or "").strip()):
             raise MaestroHistoryError(
@@ -419,7 +393,7 @@ def delete_history(
     def skill(expr: str) -> str:
         r = client.execute_skill(expr, timeout=timeout)
         if not getattr(r, "ok", False):
-            raise MaestroHistoryError(f"{expr[:60]}... failed: {_result_errors(r)}")
+            raise MaestroHistoryError(f"{expr[:60]}... failed: {error_text(r)}")
         return (r.output or "").strip()
 
     # Refuse a running session before touching anything; the delete below
@@ -454,10 +428,10 @@ def delete_history(
         retry_connect=False,
     )
     if not getattr(result, "ok", False):
-        if _transport_outcome_unknown(result):
+        if transport_outcome_unknown(result):
             raise MaestroHistoryOutcomeUnknown(
-                f"Deleting history {history!r} has an unknown outcome: {_result_errors(result)}")
-        raise MaestroHistoryError(f"Deleting history {history!r} failed: {_result_errors(result)}")
+                f"Deleting history {history!r} has an unknown outcome: {error_text(result)}")
+        raise MaestroHistoryError(f"Deleting history {history!r} failed: {error_text(result)}")
     value = parse_sexpr((result.output or "").strip())
     if not isinstance(value, list) or len(value) != 3 or value[0] != _DELETE_TAG:
         raise MaestroHistoryError("Malformed Maestro history delete envelope.")

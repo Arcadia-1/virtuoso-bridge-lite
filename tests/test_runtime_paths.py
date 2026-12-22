@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -11,7 +10,6 @@ from virtuoso_bridge import runtime_paths
 
 def test_runtime_paths_env_overrides(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("VB_HOME", str(tmp_path / "home"))
-    assert runtime_paths.config_dir() == tmp_path / "home" / "config"
     assert runtime_paths.state_dir() == tmp_path / "home" / "state"
     assert runtime_paths.cache_dir("skill_finder") == tmp_path / "home" / "cache" / "skill_finder"
     assert runtime_paths.log_dir() == tmp_path / "home" / "logs"

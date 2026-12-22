@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
 from virtuoso_bridge.virtuoso.basic.composition import compose_skill_script
 from virtuoso_bridge.virtuoso.ops import escape_skill_string
+
+if TYPE_CHECKING:
+    from virtuoso_bridge import VirtuosoClient
 
 # The editor's own cellview handle, and whether the editor opened it (rather
 # than binding to a cellview a window already holds). Commands in the batch
@@ -122,3 +125,32 @@ def ensure_operation_response(response: Any, *, context: str) -> None:
     if result.get("status") != "success":
         errors = result.get("errors") or [result.get("status", "unknown failure")]
         raise RuntimeError(f"{context} failed: {errors[0]}")
+
+
+class CellviewEditor:
+    """State shared by the schematic, layout and symbol edit context managers."""
+
+    default_view = ""
+
+    def __init__(
+        self,
+        client: VirtuosoClient,
+        lib: str,
+        cell: str,
+        view: str | None = None,
+        mode: str = "a",
+        timeout: int = 60,
+        keep_open: bool = False,
+    ) -> None:
+        self.client = client
+        self.keep_open = keep_open
+        self.lib = lib
+        self.cell = cell
+        self.view = self.default_view if view is None else view
+        self.mode = mode
+        self.timeout = timeout
+        self.commands: list[str] = []
+
+    def add(self, skill_cmd: str) -> None:
+        """Append a SKILL command to the batch."""
+        self.commands.append(skill_cmd)

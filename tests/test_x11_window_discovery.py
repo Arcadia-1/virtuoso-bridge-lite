@@ -369,9 +369,9 @@ def test_find_x11_env_decodes_pgrep_pid_bytes(monkeypatch) -> None:
     monkeypatch.setattr(helper.subprocess, "check_output", fake_check_output)
     monkeypatch.setattr(helper, "open", fake_open, raising=False)
 
-    env = helper.find_x11_env(user="designer")
+    envs = helper.find_x11_envs("designer")
 
-    assert env == {"DISPLAY": ":7", "XAUTHORITY": "/tmp/xauth"}
+    assert envs[0] == {"DISPLAY": ":7", "XAUTHORITY": "/tmp/xauth"}
     assert opened_paths == ["/proc/123/cmdline", "/proc/123/environ"]
     assert not any("b'123'" in path for path in opened_paths)
 

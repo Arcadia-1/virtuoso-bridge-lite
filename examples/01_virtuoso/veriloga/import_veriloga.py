@@ -58,8 +58,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-import tempfile
-from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "src"))
@@ -192,14 +190,14 @@ def main() -> int:
     print("[2/5] symbol via client.symbol.generate_from_schematic")
     _generate_symbol(client, args.lib, args.cell)
 
-    print(f"[3/5] veriloga skeleton via schViewToView")
+    print("[3/5] veriloga skeleton via schViewToView")
     _generate_veriloga_skeleton(client, args.lib, args.cell)
 
     remote_va = _veriloga_remote_path(client, args.lib, args.cell)
     print(f"[4/5] overwrite skeleton ← {args.va_file}  →  {remote_va}")
     _overwrite_veriloga(client, args.va_file, remote_va)
 
-    print(f"[5/5] ahdlUpdateViewInfo")
+    print("[5/5] ahdlUpdateViewInfo")
     _reparse(client, args.lib, args.cell)
 
     views = _verify(client, args.lib, args.cell)

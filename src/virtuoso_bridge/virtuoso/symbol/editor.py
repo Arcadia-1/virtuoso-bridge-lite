@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from virtuoso_bridge.virtuoso.editor import (
+    CellviewEditor,
     EDITOR_CV,
     ensure_operation_response,
     redraw_editor_windows,
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     from virtuoso_bridge import VirtuosoClient
 
 
-class SymbolEditor:
+class SymbolEditor(CellviewEditor):
     """Context manager: open symbol cellview → accumulate commands → check → save."""
 
     def __init__(
@@ -34,15 +35,8 @@ class SymbolEditor:
         timeout: int = 60,
         keep_open: bool = False,
     ) -> None:
-        self.client = client
-        self.keep_open = keep_open
-        self.lib = lib
-        self.cell = cell
-        self.view = view
+        super().__init__(client, lib, cell, view, mode, timeout, keep_open)
         self.view_type = view_type
-        self.mode = mode
-        self.timeout = timeout
-        self.commands: list[str] = []
 
     def __enter__(self) -> SymbolEditor:
         self.commands.append(
@@ -57,10 +51,6 @@ class SymbolEditor:
         self.commands.append(require_editor_cellview(self.lib, self.cell, self.view))
         self.commands.append(remember_editor_cellview(opened=True))
         return self
-
-    def add(self, skill_cmd: str) -> None:
-        """Append a SKILL command to the batch."""
-        self.commands.append(skill_cmd)
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         if exc_type is None:

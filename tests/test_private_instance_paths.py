@@ -1,7 +1,5 @@
 """Real Linux directory and shell checks; no SSH or Cadence required."""
 import json
-import os
-from pathlib import Path
 import shlex
 import subprocess
 import sys
