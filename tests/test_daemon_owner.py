@@ -76,9 +76,8 @@ def test_transient_owner_read_denial_does_not_exit_monitor(monkeypatch, error):
     assert owner.alive() is False
 
 
-@pytest.mark.parametrize("version", ["3", "27"])
-def test_actual_watchdog_without_verified_owner_never_signals(version):
-    resource = Path(ramic_owner.__file__).parent / f"ramic_bridge_daemon_{version}.py"
+def test_actual_watchdog_without_verified_owner_never_signals():
+    resource = Path(ramic_owner.__file__).parent / "ramic_bridge_daemon.py"
     tree = ast.parse(resource.read_text(encoding="ascii"))
     callback = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == "watchdog_callback")

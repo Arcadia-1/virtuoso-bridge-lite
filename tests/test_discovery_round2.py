@@ -100,8 +100,8 @@ def test_local_screenshot_expands_creates_and_copies(tmp_path, monkeypatch, expl
 
 
 def test_daemon_build_literals_match_client_without_importing_workers():
-    root = Path(tunnel._find_ramic_helper("ramic_bridge_daemon_3.py")).parent
-    for name in ("ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py"):
+    root = Path(tunnel._find_ramic_helper("ramic_bridge_daemon.py")).parent
+    for name in ("ramic_bridge_daemon.py",):
         tree = ast.parse((root / name).read_text())
         builds = [value.value for node in ast.walk(tree) if isinstance(node, ast.Dict)
                   for key, value in zip(node.keys, node.values)

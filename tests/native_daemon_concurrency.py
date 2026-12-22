@@ -40,8 +40,7 @@ sys.stdout.write('ready\n')
 sys.stdout.flush()
 assert sys.stdin.readline() == 'go\n'
 os.environ['RB_VIRTUOSO_PID'] = str(os.getpid())
-version = '27' if sys.version_info[0] == 2 else '3'
-path = sys.argv[1] + '/ramic_bridge_daemon_' + version + '.py'
+path = sys.argv[1] + '/ramic_bridge_daemon.py'
 sys.argv = [path, '127.0.0.1', sys.argv[2]]
 runpy.run_path(path, run_name='__main__')
 '''

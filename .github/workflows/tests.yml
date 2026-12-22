@@ -122,6 +122,7 @@ jobs:
           extra_args=()
           if [[ "${{ matrix.python-version }}" == "3.13" ]]; then
             extra_args+=(--ignore=tests/test_x11_dialog_close_native.py)
+            export VB_TEST_WORKER_PYTHON="$HOME/.cache/vb-python27/bin/python2.7"
           fi
           uv run --python "${{ matrix.python-version }}" --extra dev pytest "${extra_args[@]}"
 

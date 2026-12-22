@@ -68,7 +68,7 @@ def test_ipc_log_configuration_and_requests(tmp_path, enabled, filename):
     environment.pop("RB_LOG_PATH", None)
     environment.update(
         RB_PORT=str(port), RB_TOKEN_PATH=str(token_path),
-        RB_DAEMON_PATH=str(resource.joinpath("ramic_bridge_daemon_3.py")),
+        RB_DAEMON_PATH=str(resource.joinpath("ramic_bridge_daemon.py")),
         RB_PYTHON_PATH=sys.executable, RB_IDENTITY_PATH=str(identity),
     )
     if enabled is not None:

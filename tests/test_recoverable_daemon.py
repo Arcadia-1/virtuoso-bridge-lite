@@ -140,7 +140,7 @@ def _import_daemon(monkeypatch, tmp_path, *, reply_tags=False):
     monkeypatch.setattr(sys, "argv", ["daemon", "127.0.0.1", "1"])
     name = "vb_recovery_daemon_" + uuid.uuid4().hex
     spec = importlib.util.spec_from_file_location(
-        name, str(_resources() / "ramic_bridge_daemon_3.py")
+        name, str(_resources() / "ramic_bridge_daemon.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -567,7 +567,7 @@ def test_resync_skips_a_half_read_frame_and_fails_on_a_closed_pipe() -> None:
 
 
 def test_python2_sources_are_ascii_and_optional_runtime_compiles() -> None:
-    for name in ("ramic_request_recovery.py", "ramic_bridge_daemon_27.py"):
+    for name in ("ramic_request_recovery.py", "ramic_bridge_daemon.py"):
         path = _resources() / name
         path.read_bytes().decode("ascii")
     python2 = shutil.which("python2.7")
@@ -575,7 +575,7 @@ def test_python2_sources_are_ascii_and_optional_runtime_compiles() -> None:
         pytest.skip("python2.7 is not installed")
     result = subprocess.run(
         [python2, "-m", "py_compile", str(_resources() / "ramic_request_recovery.py"),
-         str(_resources() / "ramic_bridge_daemon_27.py")],
+         str(_resources() / "ramic_bridge_daemon.py")],
         capture_output=True,
     )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
@@ -665,13 +665,11 @@ def test_legacy_lane_stays_owned_until_watchdog_decision_finishes(monkeypatch, t
     assert signals == [] and module._RECOVERY.poisoned
 
 
-@pytest.mark.parametrize("daemon_name", ["ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py"])
 @pytest.mark.parametrize("read_fails", [False, True])
-def test_finished_legacy_call_ignores_already_started_timer(daemon_name, read_fails):
-    """Exercise both completion paths in each shipped watchdog implementation.
+def test_finished_legacy_call_ignores_already_started_timer(read_fails):
+    """Exercise both completion paths of the shipped watchdog.
 
-    Extract the unchanged function bodies so Python 2-specific daemon startup
-    is not executed under Python 3; this does not replace a Python 2 runtime test.
+    Extract the unchanged function bodies so daemon startup is not executed.
     """
     timers = []
     signals = []
@@ -704,13 +702,14 @@ def test_finished_legacy_call_ignores_already_started_timer(daemon_name, read_fa
         "os": types.SimpleNamespace(kill=lambda *args: signals.append(args)),
         "signal": types.SimpleNamespace(SIGINT=2), "virtuoso_pid": 1,
         "_prepare_skill": lambda code, tag=None: (b"request", None),
+        "_binary": lambda stream: stream, "_exception_text": str,
         "read_response_frame": read_frame, "_REPLY_TAGS": False,
         "RequestNotStarted": RequestNotStarted, "ExecutionUncertain": ExecutionUncertain,
     }
-    tree = ast.parse((_resources() / daemon_name).read_text(encoding="ascii"))
+    tree = ast.parse((_resources() / "ramic_bridge_daemon.py").read_text(encoding="ascii"))
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                  and node.name in ("watchdog_callback", "_transmit_and_read")]
-    exec(compile(ast.Module(body=functions, type_ignores=[]), daemon_name, "exec"), namespace)
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "ramic_bridge_daemon.py", "exec"), namespace)
     if read_fails:
         with pytest.raises(ExecutionUncertain, match="pipe closed"):
             namespace["_transmit_and_read"]("1+2", 1)
@@ -730,9 +729,8 @@ def test_handshake_reports_the_lane_state(monkeypatch, tmp_path) -> None:
     module._RECOVERY.finish_legacy()
 
 
-@pytest.mark.parametrize("daemon_name", ["ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py"])
-def test_both_daemons_resync_instead_of_signalling(daemon_name) -> None:
-    tree = ast.parse((_resources() / daemon_name).read_text(encoding="ascii"))
+def test_daemon_resyncs_instead_of_signalling() -> None:
+    tree = ast.parse((_resources() / "ramic_bridge_daemon.py").read_text(encoding="ascii"))
     watchdog = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == "watchdog_callback")
     assert "interrupt" not in ast.dump(watchdog)

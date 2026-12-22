@@ -150,6 +150,9 @@ VB_RUN_WINDOW_LIFECYCLE_TESTS=1 VB_TEST_VIRTUOSO=/path/to/virtuoso \
 uv run --extra dev pytest tests/test_window_lifecycle_live.py -v
 ```
 
+`VB_TEST_WORKER_PYTHON=/usr/bin/python2.7` runs the daemon of these fixtures on
+Python 2.7; run the lifecycle suite both ways after changing the daemon.
+
 The lifecycle suite also exercises CLI restart/reconnect with two CIWs in one
 working directory and a shared registry. Set
 `VB_TEST_LEGACY_RESOURCES=/absolute/pre-discovery/resources` to enable a full

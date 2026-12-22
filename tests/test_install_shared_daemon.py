@@ -96,34 +96,8 @@ def private_parent():
         yield Path(path)
 
 
-@pytest.mark.parametrize(
-    ("python", "worker"),
-    [
-        ("python3", "3"),
-        ("/usr/bin/python3", "3"),
-        ("/usr/bin/python3.12", "3"),
-        ("/opt/python2/bin/python3", "3"),
-        ("python", "3"),
-        ("python2", "27"),
-        ("/usr/bin/python2", "27"),
-        ("python2.7", "27"),
-        ("/opt/python/bin/python2.7", "27"),
-    ],
-)
-def test_daemon_major_selects_py27_for_python2_basenames(python, worker):
-    assert installer._daemon_major(python) == worker
-
-
-@pytest.mark.parametrize(
-    "python,worker",
-    [
-        ("/usr/bin/python3", "3"),
-        ("/opt/python/bin/python2.7", "27"),
-        ("python2", "27"),
-        ("/usr/bin/python2", "27"),
-    ],
-)
-def test_publish_under_umask_zero_without_overwrite(private_parent, python, worker):
+@pytest.mark.parametrize("python", ["/usr/bin/python3", "/opt/python/bin/python2.7", "python2"])
+def test_publish_under_umask_zero_without_overwrite(private_parent, python):
     destination = private_parent / "v1"
     mask = os.umask(0)
     try:
@@ -135,7 +109,7 @@ def test_publish_under_umask_zero_without_overwrite(private_parent, python, work
     assert destination.stat().st_mode & 0o777 == 0o755
     assert all(p.stat().st_mode & 0o777 == 0o644 for p in destination.iterdir())
     source = setup.read_text()
-    assert "ramic_bridge_daemon_%s.py" % worker in source
+    assert "/ramic_bridge_daemon.py" in source
     assert python in source
     assert 'setShellEnvVar("RB_PORT" "0")' in source
     assert "~/private root" in source
