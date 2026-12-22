@@ -23,6 +23,8 @@ _XSTREAM_FIELDS = (
     ("log_file", "logFile", "vbOldLogFile"),
     ("run_dir", "runDir", "vbOldRunDir"),
 )
+# Set only when the caller passes an object map, so other exports keep the form value.
+_OBJECT_MAP_FIELD = ("object_map", "objectMap", "vbOldObjectMap")
 # xstOutDoTranslate() is non-blocking and IC6.1.8 reads this XStream Out form
 # field when the translation finishes: if it is "true" then, a modal
 # "translation complete" box blocks the CIW. No SKILL hook reports when that
@@ -88,6 +90,7 @@ class XStreamExportRequest:
     layer_map: str
     log_file: str
     run_dir: str
+    object_map: str | None = None
 
 
 @dataclass(frozen=True)
@@ -125,26 +128,29 @@ class _XStreamRequestResponse:
 
 def xstream_export_gds_skill(request: XStreamExportRequest) -> str:
     """Render SKILL that submits an XStream export and restores its fields."""
+    fields = _XSTREAM_FIELDS
+    if request.object_map is not None:
+        fields += (_OBJECT_MAP_FIELD,)
     escaped_values: dict[str, str] = {}
-    for request_field, _xstream_field, _old_variable in _XSTREAM_FIELDS:
+    for request_field, _xstream_field, _old_variable in fields:
         value = getattr(request, request_field)
         if not isinstance(value, str) or not value:
             raise ValueError(f"{request_field} must be a nonempty string")
         escaped_values[request_field] = escape_skill_string(value)
 
-    old_variables = " ".join(old_variable for _, _, old_variable in _XSTREAM_FIELDS)
+    old_variables = " ".join(old_variable for _, _, old_variable in fields)
     captures = "".join(
         f'{old_variable} = xstGetField("{xstream_field}") '
-        for _request_field, xstream_field, old_variable in _XSTREAM_FIELDS
+        for _request_field, xstream_field, old_variable in fields
     )
     setters = "".join(
         f'xstSetField("{xstream_field}" "{escaped_values[request_field]}") '
-        for request_field, xstream_field, _old_variable in _XSTREAM_FIELDS
+        for request_field, xstream_field, _old_variable in fields
     )
     setters += f'xstSetField("{_COMPLETION_MESSAGE_FIELD}" "false") '
     restored_fields = tuple(
         (xstream_field, old_variable)
-        for _request_field, xstream_field, old_variable in _XSTREAM_FIELDS
+        for _request_field, xstream_field, old_variable in fields
     )
     restorations = "".join(
         (

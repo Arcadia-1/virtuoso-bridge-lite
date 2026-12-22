@@ -68,6 +68,7 @@ _EXPORT_INPUT_FIELDS = (
     "output_path",
     "log_path",
     "stream_map",
+    "object_map",
     "timeout",
     "poll_interval",
     "skill_timeout",
@@ -627,6 +628,7 @@ def _remote_paths(
         gds=run_dir / "output.gds",
         log=run_dir / "xstream.log",
         stream_map=run_dir / "stream.map",
+        object_map=run_dir / "object.map",
     )
 
 
@@ -744,6 +746,7 @@ def test_layout_ops_export_gds_delegates_all_arguments(
         "finalization_reserve": 18.0,
         "cleanup_policy": "never",
         "recovery_hook": lambda: None,
+        "object_map": Path("pdk/object.map"),
     }
     captured: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
@@ -2738,6 +2741,41 @@ def test_remote_export_stages_owned_posix_run_and_all_request_fields(
         "runDir": run_dir,
     }
     assert str(tmp_path) not in skill
+
+
+def test_remote_export_uploads_and_uses_optional_object_map(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VB_REMOTE_SCRATCH_ROOT", "/scratch")
+    stream_map = _write_stream_map(tmp_path / "layers.map")
+    object_map = _write_stream_map(tmp_path / "objects.map")
+    client = _FakeRemoteClient(_FakeRemoteRunner(user="user"), skill_result=_REJECTED)
+
+    result = _run_export(
+        client,
+        tmp_path / "top.gds",
+        stream_map,
+        object_map=object_map,
+        cleanup_policy="never",
+    )
+
+    run_dir = result.remote_run_dir
+    assert [(local, remote) for local, remote, _timeout in client.uploads] == [
+        (stream_map, f"{run_dir}/stream.map"),
+        (object_map, f"{run_dir}/object.map"),
+    ]
+    [(skill, _timeout)] = client.skills
+    assert _skill_field(skill, "objectMap") == f"{run_dir}/object.map"
+
+
+def test_object_map_is_validated_like_the_stream_map(tmp_path: Path) -> None:
+    stream_map = _write_stream_map(tmp_path / "layers.map")
+    with pytest.raises(FileNotFoundError, match="object_map"):
+        _validate(tmp_path, stream_map, object_map=tmp_path / "missing.map")
+    output = _write_stream_map(tmp_path / "top.gds")
+    with pytest.raises(ValueError, match="object_map must be distinct"):
+        _validate(tmp_path, stream_map, output_path=output, object_map=output)
 
 
 def test_remote_export_resolves_username_for_restored_scratch_layout(

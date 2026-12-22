@@ -183,7 +183,8 @@ def test_xstream_public_models_are_frozen_with_exact_fields() -> None:
         "parse_xstream_log",
     ]
     assert tuple(field.name for field in fields(XStreamExportRequest)) == (
-        _REQUEST_FIELDS
+        *_REQUEST_FIELDS,
+        "object_map",
     )
     assert tuple(field.name for field in fields(XStreamTranslatedStructure)) == (
         "library",
@@ -224,6 +225,17 @@ def test_xstream_renderer_rejects_empty_or_non_string_fields(
 
     with pytest.raises(ValueError, match=rf"^{field_name} must be a nonempty string$"):
         xstream_export_gds_skill(request)
+
+
+def test_xstream_renderer_sets_object_map_only_when_given() -> None:
+    assert "objectMap" not in xstream_export_gds_skill(_request())
+
+    skill = xstream_export_gds_skill(_request(object_map="maps/object.map"))
+    assert 'vbOldObjectMap = xstGetField("objectMap")' in skill
+    assert 'xstSetField("objectMap" "maps/object.map")' in skill
+    assert 'xstSetField("objectMap" vbOldObjectMap)' in skill
+    with pytest.raises(ValueError, match="^object_map must be a nonempty string$"):
+        xstream_export_gds_skill(_request(object_map=""))
 
 
 def test_xstream_renderer_escapes_values_and_keeps_relative_host_paths() -> None:
