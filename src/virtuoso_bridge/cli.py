@@ -1421,53 +1421,12 @@ _EXPORT_VISIO_OPTS: dict = {
 
 
 def _docs_client():
-    """Client for documentation commands, which only use SSH to the docs host.
-
-    ``VirtuosoClient.from_env()`` also asks a running daemon to prove its
-    owner through the CIW, so documentation lookups failed whenever the CIW
-    was busy or blocked by a dialog. A running daemon is consulted only as a
-    fallback, when SSH discovery finds no documentation at all.
-    """
+    """Client for documentation lookups that does not touch the CIW."""
     from virtuoso_bridge import VirtuosoClient
     from virtuoso_bridge.profile import resolve_profile
-    from virtuoso_bridge.transport.tunnel import SSHClient
+    from virtuoso_bridge.virtuoso.docs_lookup import open_docs_client
 
-    profile = resolve_profile(_get_cli_profile())
-    ssh = SSHClient.from_env(keep_remote_files=True, profile=profile)
-    client = VirtuosoClient(host="127.0.0.1", port=ssh.port, tunnel=ssh)
-    # Consulted only when SSH discovery finds no documentation.
-    client._install_root_probe = lambda: _running_daemon_install_root(profile)
-    return client
-
-
-def _running_daemon_install_root(profile: str | None) -> str | None:
-    """Install root reported by an already running bridge daemon, or None.
-
-    Documentation fallback for sites whose non-interactive shells cannot find
-    Virtuoso (tools only behind site wrapper commands). Only an existing
-    tunnel is reused, through the normal authenticated and identity-checked
-    client; nothing is started, restarted or deployed. Any failure (no
-    tunnel, busy or blocked CIW, failed checks) means "no fallback".
-    """
-    from virtuoso_bridge import VirtuosoClient
-    from virtuoso_bridge.transport.tunnel import SSHClient
-    from virtuoso_bridge.virtuoso.basic.bridge import _INSTALL_ROOT_QUERY_TIMEOUT
-
-    client = None
-    try:
-        if not SSHClient.is_running(profile):
-            return None
-        client = VirtuosoClient.from_env(
-            profile=profile,
-            timeout=int(_INSTALL_ROOT_QUERY_TIMEOUT),
-            log_to_ciw=False,
-        )
-        return client._query_install_root()
-    except Exception:  # noqa: BLE001 - a fallback must not fail the lookup
-        return None
-    finally:
-        if client is not None:
-            client.close()
+    return open_docs_client(VirtuosoClient, resolve_profile(_get_cli_profile()))
 
 
 def _docs_host_label(client) -> str:

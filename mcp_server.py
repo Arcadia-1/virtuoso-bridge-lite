@@ -470,39 +470,12 @@ def _client():
         return obj
 
 
-def _running_daemon_install_root(profile: str | None) -> str | None:
-    """Install root reported by an already running bridge daemon, or None."""
-    from virtuoso_bridge.transport.tunnel import SSHClient
-    from virtuoso_bridge.virtuoso.basic.bridge import _INSTALL_ROOT_QUERY_TIMEOUT
-
-    client = None
-    try:
-        if not SSHClient.is_running(profile):
-            return None
-        client = _AdapterClient.from_env(
-            profile=profile,
-            timeout=int(_INSTALL_ROOT_QUERY_TIMEOUT),
-            log_to_ciw=False,
-        )
-        return client._query_install_root()
-    except Exception:
-        return None
-    finally:
-        if client is not None:
-            _close_quietly(client)
-
-
 def _docs_client():
     """Non-CIW client for doc lookups; never poisons _CLIENT or probes CIW owner."""
     from virtuoso_bridge.profile import resolve_profile
-    from virtuoso_bridge.transport.tunnel import SSHClient
+    from virtuoso_bridge.virtuoso.docs_lookup import open_docs_client
 
-    profile = resolve_profile(None)
-    ssh = SSHClient.from_env(keep_remote_files=True, profile=profile)
-    client = _AdapterClient(host="127.0.0.1", port=ssh.port, tunnel=ssh, log_to_ciw=False)
-    # Consulted only when SSH discovery finds no documentation.
-    client._install_root_probe = lambda: _running_daemon_install_root(profile)
-    return client
+    return open_docs_client(_AdapterClient, resolve_profile(None), log_to_ciw=False)
 
 
 def _eval_skill(expr: str, timeout: int):

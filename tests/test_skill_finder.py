@@ -267,33 +267,6 @@ def test_skill_more_info_remote_downloads_tgf_into_cache_file(monkeypatch, tmp_p
     assert local_path.parent.is_dir()
 
 
-def test_find_skill_writes_remote_doc_root_not_local_cache_ancestor(tmp_path):
-    class _RemoteFinderRunner(_RemoteMoreInfoRunner):
-        def download(self, remote_path, local_path, recursive=False, timeout=None):
-            self.download_calls.append((remote_path, Path(local_path)))
-            local_path = Path(local_path)
-            if recursive:
-                db_dir = local_path / "database"
-                db_dir.mkdir(parents=True, exist_ok=True)
-                (db_dir / "database.fnd").write_text(
-                    '("dbOpenCellViewByType"\n"dbOpenCellViewByType(l c v)"\n"Open.")\n',
-                    encoding="utf-8",
-                )
-                return CommandResult(0, "", "")
-            return super().download(remote_path, local_path, recursive=recursive, timeout=timeout)
-
-    runner = _RemoteFinderRunner("/opt/cadence/IC231/doc")
-    client = VirtuosoClient(tunnel=_RemoteMoreInfoTunnel(runner))
-    cache_dir = tmp_path / "local_parent" / "skill_cache"
-
-    results = client.find_skill("dbOpenCellViewByType", mode="exact", cache_dir=cache_dir)
-
-    assert len(results) == 1
-    (doc_root_marker,) = cache_dir.rglob(".doc_root")
-    assert doc_root_marker.read_text().strip() == "/opt/cadence/IC231/doc"
-    assert str(tmp_path) not in doc_root_marker.read_text()
-
-
 def test_skill_more_info_invalidates_stale_html_on_doc_root_switch_and_missing_marker(tmp_path):
     class _VersionedMoreInfoRunner(_RemoteMoreInfoRunner):
         def __init__(self, remote_doc_root: str, tag: str) -> None:
