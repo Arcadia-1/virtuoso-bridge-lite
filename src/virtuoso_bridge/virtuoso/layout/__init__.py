@@ -6,6 +6,7 @@ import warnings
 from pathlib import Path
 from typing import Callable, Literal, TYPE_CHECKING
 
+from virtuoso_bridge._lazy import lazy_exports
 from virtuoso_bridge.virtuoso.layout.editor import LayoutEditor
 from virtuoso_bridge.virtuoso.layout.reader import parse_layout_geometry_output
 from virtuoso_bridge.virtuoso.layout.groups import (
@@ -42,11 +43,6 @@ from virtuoso_bridge.virtuoso.layout.ops import (
     layout_create_via,
     layout_via_def_expr_from_name,
 )
-from virtuoso_bridge.virtuoso.layout.streamout import (
-    GdsExportReason,
-    GdsExportResult,
-    export_gds,
-)
 from virtuoso_bridge.virtuoso.layout.xstream import (
     XStreamExportRequest,
     XStreamLogResult,
@@ -61,6 +57,20 @@ from virtuoso_bridge.virtuoso.layout.bbox import (
 
 if TYPE_CHECKING:
     from virtuoso_bridge import VirtuosoClient
+    from virtuoso_bridge.virtuoso.layout.streamout import (
+        GdsExportReason,
+        GdsExportResult,
+        export_gds,
+    )
+
+# Large modules most callers never touch; loaded when one of their names is used.
+__getattr__ = lazy_exports(__name__, {
+    "streamout": (
+        "GdsExportReason",
+        "GdsExportResult",
+        "export_gds",
+    ),
+})
 
 
 class LayoutOps:
@@ -131,6 +141,8 @@ class LayoutOps:
         recovery_hook: Callable[[], object] | None = None,
     ) -> GdsExportResult:
         """Export one layout to GDS using XStream Out."""
+        from virtuoso_bridge.virtuoso.layout.streamout import export_gds
+
         return export_gds(
             self._owner,
             library,
