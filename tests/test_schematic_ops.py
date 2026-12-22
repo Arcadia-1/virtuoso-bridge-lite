@@ -279,7 +279,7 @@ def test_create_inst_by_master_name_uses_db_open_cell_view_by_type_and_closes_ma
         in skill
     )
     assert 'unless(rbMaster error("master cellview not found: demoLib/inv/' in skill
-    assert "unwindProtect(dbCreateInst(cv rbMaster \"I0\"" in skill
+    assert "errset(progn(dbCreateInst(cv rbMaster \"I0\"" in skill
     assert "when(rbMaster dbClose(rbMaster))" in skill
 
 
@@ -296,5 +296,5 @@ def test_create_pin_helpers_check_and_close_pin_master() -> None:
             in skill
         )
         assert f'unless(rbPinMaster error("pin master cellview not found: basic/{cell}/symbol"))' in skill
-        assert "unwindProtect(schCreatePin(cv rbPinMaster " in skill
+        assert "errset(progn(schCreatePin(cv rbPinMaster " in skill
         assert "when(rbPinMaster dbClose(rbPinMaster))" in skill

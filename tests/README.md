@@ -113,6 +113,12 @@ VB_RUN_LIVE_TESTS=1 VB_TEST_ENV_FILE=<bridge .env> VB_TEST_LIB=<scratch lib> \
 uv run --extra dev pytest tests/test_bridge_live.py tests/test_bridge_live_gds.py -v
 ```
 
+They run over SSH and with the bridge and Virtuoso on one machine. Set
+`VB_TEST_LAYER` and `VB_TEST_LAYER2` to layers the scratch library's technology
+defines, and `VB_TEST_MAESTRO=1` to include a real simulation. The checks connect
+through the state that `virtuoso-bridge start` saved for that `.env`; a new live
+test needs the `real_connection_state` fixture for this.
+
 The smaller `test_geometry_regressions_live.py` suite checks offset-label
 terminal connectivity in four directions, polyline vertices and mosaic arrays
 using only analogLib and plain layout geometry. Run it with the same dedicated
@@ -149,6 +155,10 @@ selection prompt. Xvfb and a usable schematic editor license are required.
 VB_RUN_WINDOW_LIFECYCLE_TESTS=1 VB_TEST_VIRTUOSO=/path/to/virtuoso \
 uv run --extra dev pytest tests/test_window_lifecycle_live.py -v
 ```
+
+On IC25.1 ISR7.34 an exit check can time out with `malloc_consolidate()` or
+`double free` in `stdout.log`. Virtuoso does this by itself, also without a
+bridge: a plain `exit()` after opening a schematic hung in 1 of 8 runs.
 
 `VB_TEST_WORKER_PYTHON=/usr/bin/python2.7` runs the daemon of these fixtures on
 Python 2.7; run the lifecycle suite both ways after changing the daemon.

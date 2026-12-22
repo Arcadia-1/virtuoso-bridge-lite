@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 from typing import Any, Literal
 
+from virtuoso_bridge.virtuoso.basic.composition import protected_skill
 from virtuoso_bridge.virtuoso.ops import escape_skill_string
 from virtuoso_bridge.virtuoso.response import response_fields
 from virtuoso_bridge.virtuoso.skill_output import (
@@ -112,51 +113,51 @@ def schematic_check_save_diagnostics_skill(
         f'vbCv = dbOpenCellViewByType("{escaped_lib}" "{escaped_cell}" '
         f'"{escaped_view}" "schematic" "a") '
         'unless(vbCv error("schematic cellview not found")) '
-        "vbResult = unwindProtect(progn("
-        "vbLogAvailable = isCallable('hiGetLogFileName) && "
-        "isCallable('hiFlushLogFile) "
-        "when(vbLogAvailable "
-        "hiFlushLogFile() "
-        "vbLogPath = hiGetLogFileName() "
-        "vbLogAvailable = vbLogPath && isFile(vbLogPath) "
-        "when(vbLogAvailable vbCheckStart = fileLength(vbLogPath))) "
-        "vbCounts = schCheck(vbCv) "
-        'unless(vbCounts && listp(vbCounts) error("schCheck returned nil")) '
-        "vbErrorCount = car(vbCounts) "
-        "vbWarningCount = cadr(vbCounts) "
-        "when(vbLogAvailable "
-        "hiFlushLogFile() "
-        "vbCheckEnd = fileLength(vbLogPath) "
-        "when(vbCheckEnd >= vbCheckStart "
-        "vbCheckPort = infile(vbLogPath) "
-        "when(vbCheckPort "
-        "unwindProtect(progn("
-        "fileSeek(vbCheckPort vbCheckStart 0) "
-        "while(fileTell(vbCheckPort) < vbCheckEnd && "
-        "gets(vbCheckLine vbCheckPort) "
-        "vbCheckLines = cons(vbCheckLine vbCheckLines)) "
-        "vbCheckLines = reverse(vbCheckLines)) "
-        "close(vbCheckPort)))) "
-        "hiFlushLogFile() "
-        "vbSaveStart = fileLength(vbLogPath)) "
-        "vbSaved = dbSave(vbCv) "
-        "when(vbLogAvailable "
-        "hiFlushLogFile() "
-        "vbSaveEnd = fileLength(vbLogPath) "
-        "when(vbSaveEnd >= vbSaveStart "
-        "vbSavePort = infile(vbLogPath) "
-        "when(vbSavePort "
-        "unwindProtect(progn("
-        "fileSeek(vbSavePort vbSaveStart 0) "
-        "while(fileTell(vbSavePort) < vbSaveEnd && gets(vbSaveLine vbSavePort) "
-        "vbSaveLines = cons(vbSaveLine vbSaveLines)) "
-        "vbSaveLines = reverse(vbSaveLines)) "
-        "close(vbSavePort))))) "
-        'list("vbCheckSave" vbErrorCount vbWarningCount '
-        "if(vbSaved t nil) if(vbLogAvailable t nil) "
-        "vbCheckLines vbSaveLines)) "
-        "when(vbCv dbClose(vbCv))) "
-        "vbResult)"
+        "vbResult = " + protected_skill(
+            "vbLogAvailable = isCallable('hiGetLogFileName) && "
+            "isCallable('hiFlushLogFile) "
+            "when(vbLogAvailable "
+            "hiFlushLogFile() "
+            "vbLogPath = hiGetLogFileName() "
+            "vbLogAvailable = vbLogPath && isFile(vbLogPath) "
+            "when(vbLogAvailable vbCheckStart = fileLength(vbLogPath))) "
+            "vbCounts = schCheck(vbCv) "
+            'unless(vbCounts && listp(vbCounts) error("schCheck returned nil")) '
+            "vbErrorCount = car(vbCounts) "
+            "vbWarningCount = cadr(vbCounts) "
+            "when(vbLogAvailable "
+            "hiFlushLogFile() "
+            "vbCheckEnd = fileLength(vbLogPath) "
+            "when(vbCheckEnd >= vbCheckStart "
+            "vbCheckPort = infile(vbLogPath) "
+            "when(vbCheckPort "
+            "unwindProtect(progn("
+            "fileSeek(vbCheckPort vbCheckStart 0) "
+            "while(fileTell(vbCheckPort) < vbCheckEnd && "
+            "gets(vbCheckLine vbCheckPort) "
+            "vbCheckLines = cons(vbCheckLine vbCheckLines)) "
+            "vbCheckLines = reverse(vbCheckLines)) "
+            "close(vbCheckPort)))) "
+            "hiFlushLogFile() "
+            "vbSaveStart = fileLength(vbLogPath)) "
+            "vbSaved = dbSave(vbCv) "
+            "when(vbLogAvailable "
+            "hiFlushLogFile() "
+            "vbSaveEnd = fileLength(vbLogPath) "
+            "when(vbSaveEnd >= vbSaveStart "
+            "vbSavePort = infile(vbLogPath) "
+            "when(vbSavePort "
+            "unwindProtect(progn("
+            "fileSeek(vbSavePort vbSaveStart 0) "
+            "while(fileTell(vbSavePort) < vbSaveEnd && gets(vbSaveLine vbSavePort) "
+            "vbSaveLines = cons(vbSaveLine vbSaveLines)) "
+            "vbSaveLines = reverse(vbSaveLines)) "
+            "close(vbSavePort))))) "
+            'list("vbCheckSave" vbErrorCount vbWarningCount '
+            "if(vbSaved t nil) if(vbLogAvailable t nil) "
+            "vbCheckLines vbSaveLines)",
+            "when(vbCv dbClose(vbCv))",
+        ) + " vbResult)"
     )
 
 

@@ -21,7 +21,7 @@ from typing import Any, Optional
 from virtuoso_bridge.env import load_vb_env
 from virtuoso_bridge import daemon_auth
 from virtuoso_bridge.profile import resolve_profile
-from virtuoso_bridge.virtuoso.basic.composition import compose_skill_script
+from virtuoso_bridge.virtuoso.basic.composition import LOST_ERROR_MESSAGE, compose_skill_script
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoInterface, VirtuosoResult
 from virtuoso_bridge.virtuoso.docs_lookup import DocsLookup
 from virtuoso_bridge.virtuoso.ops import (
@@ -1885,7 +1885,10 @@ let((result winName ciwNum)
             return VirtuosoResult(status=ExecutionStatus.SUCCESS, output=raw[1:], execution_time=elapsed)
         if raw.startswith(_NAK):
             payload = raw[1:]
-            message = _skill_error_text(payload)
+            # errset.errset was reset by cleanup code before the CIW read it.
+            message = (
+                LOST_ERROR_MESSAGE if payload.strip() == "nil" else _skill_error_text(payload)
+            )
             return VirtuosoResult(
                 status=ExecutionStatus.ERROR,
                 errors=[message],

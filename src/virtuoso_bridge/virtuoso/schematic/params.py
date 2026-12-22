@@ -39,6 +39,7 @@ import warnings
 import yaml
 
 from virtuoso_bridge import VirtuosoClient, decode_skill_output
+from virtuoso_bridge.virtuoso.basic.composition import protected_skill
 from virtuoso_bridge.virtuoso.ops import escape_skill_string
 from virtuoso_bridge.virtuoso.skill_output import parse_sexpr
 
@@ -59,8 +60,7 @@ _RUN_CALLBACKS_ON_CV = '''
 let((cv inst iCDF cCDF saved cdfgData cdfgForm p cb n v iv fv bv)
   cv = dbOpenCellViewByType("{slib}" "{scell}" "schematic" "schematic" "a")
   unless(cv error("schematic cellview not found"))
-  unwindProtect(
-    progn(
+  ''' + protected_skill('''
       inst = car(setof(x cv~>instances x~>name == "{inst}"))
       unless(inst error("instance not found"))
       iCDF = cdfGetInstCDF(inst)
@@ -98,8 +98,8 @@ let((cv inst iCDF cCDF saved cdfgData cdfgForm p cb n v iv fv bv)
         foreach(p cCDF~>parameters putpropq(p arrayref(saved p~>name) value)))
       schCheck(cv)
       dbSave(cv)
-      t)
-    when(cv dbClose(cv))))
+      t''', '''
+    when(cv dbClose(cv))''') + ''')
 '''
 
 

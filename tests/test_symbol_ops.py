@@ -199,7 +199,7 @@ def test_symbol_editor_appends_then_checks_before_save(kwargs, open_command: str
     assert client.commands is not None and len(client.commands) == 1
     script = client.commands[0]
     assert _balanced(script)
-    assert script.startswith("unwindProtect(progn(")
+    assert "unwindProtect(progn(vbGuardOk = errset(" in script
     parts = [
         open_command,
         require_editor_cellview("demoLib", "nand2", "symbol"),

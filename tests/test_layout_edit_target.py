@@ -94,8 +94,8 @@ def test_editor_marks_its_cellview_and_always_clears_the_mark(mode):
     (commands, wrap), = client.calls
     assert wrap is False and len(commands) == 1
     script = commands[0]
-    assert script.startswith("unwindProtect(progn(")
-    assert script.endswith(f" {LAYOUT_EDIT_CV_MARKER} = nil))")
+    assert "unwindProtect(progn(vbGuardOk = errset(" in script
+    assert f" {LAYOUT_EDIT_CV_MARKER} = nil)) if(vbGuardOk then" in script
     opened = script.index('cv = ')
     checked = script.index(require_editor_cellview("L", "C", "layout"))
     marked = script.index(f"{LAYOUT_EDIT_CV_MARKER} = cv")

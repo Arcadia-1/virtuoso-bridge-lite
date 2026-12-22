@@ -306,7 +306,7 @@ def test_schematic_ops_create_from_plan_executes_schcheck_and_save() -> None:
 
     assert client.operations is not None and len(client.operations) == 1
     script = client.operations[0]
-    assert script.startswith("unwindProtect(progn(")
+    assert "unwindProtect(progn(vbGuardOk = errset(" in script
     parts = [
         require_editor_cellview("LIB", "CELL", "schematic"),
         "schCheck(vbEditorCv)",
