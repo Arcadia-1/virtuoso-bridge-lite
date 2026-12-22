@@ -20,6 +20,9 @@ pytestmark = pytest.mark.skipif(
 
 def exercise_engine(client, evaluate, library_path):
     lib, cell, test = "VB_ENGINE_TEST", "V1", "TRAN"
+    # The first Maestro call loads ADE, which takes longer on a busy host than
+    # the 5 s the shared daemon fixture allows.
+    client._timeout = 120
     assert evaluate(f'ddCreateLib("{lib}" {json.dumps(str(library_path))})') != "nil"
     evaluate(f'let((cv) cv=dbOpenCellViewByType("{lib}" "{cell}" "schematic" "schematic" "w") dbSave(cv) dbClose(cv))')
     session = client.maestro.open_session(lib, cell)
