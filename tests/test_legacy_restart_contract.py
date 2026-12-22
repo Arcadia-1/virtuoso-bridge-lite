@@ -10,6 +10,7 @@ import pytest
 from virtuoso_bridge import daemon_auth, env
 from virtuoso_bridge.transport import tunnel
 from virtuoso_bridge.virtuoso.basic import bridge
+from virtuoso_bridge.virtuoso.skill_output import _scan_group
 
 
 @pytest.fixture
@@ -64,6 +65,9 @@ def legacy_restart(monkeypatch, tmp_path):
 
             def execute_skill(self, code, **kwargs):
                 requests.append((code, kwargs))
+                if outcome == "rejected":
+                    return SimpleNamespace(status="error", errors=["let: illegal binding"],
+                                           metadata={"skill_error": "(...)"})
                 return SimpleNamespace(status="unknown", errors=["reply lost"])
 
         monkeypatch.setattr(bridge, "VirtuosoClient", Peer)
@@ -84,6 +88,17 @@ def test_from_env_restart_preserves_paths_after_uncertain_reply(legacy_restart, 
     code = requests[0][0]
     assert "RBStop()" in code and "RBStart()" in code
     assert "load(" not in code and "setShellEnvVar(" not in code
+    # A v1.0.0 daemon evaluates let(((__vb_r CODE)) ...), which takes one form.
+    assert _scan_group(code, code.index("(")) == len(code)
+
+
+def test_restart_rejected_by_the_ciw_fails_at_once_with_its_error(legacy_restart):
+    client, path, _, original, requests = legacy_restart(outcome="rejected")
+    started = tunnel.time.monotonic()
+    with pytest.raises(RuntimeError, match="was not restarted: let: illegal binding"):
+        client.restart_instance(timeout=30)
+    assert tunnel.time.monotonic() - started < 5
+    assert path.read_bytes() == original and len(requests) == 1
 
 
 @pytest.mark.parametrize("outcome", ["auth", "pid", "timeout"])

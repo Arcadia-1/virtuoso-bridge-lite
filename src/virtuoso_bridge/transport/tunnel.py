@@ -1790,14 +1790,20 @@ class SSHClient:
         birth = self._legacy_ciw_birth(pid, remaining())
         # Same primitives as RBApplyPort, but no new-loader symbol is assumed.
         # A unique function avoids replacing another pending timer's callback.
+        # One form: a v1.0.0 daemon rejects a request that holds several.
         callback = "VBCompatRestart" + uuid.uuid4().hex
         script = (
-            'procedure(%s(n) if(boundp(\'RBIpc) && RBIpc && RBIpc != \'unbound && ipcIsAliveProcess(RBIpc) then '
+            'progn(procedure(%s(n) if(boundp(\'RBIpc) && RBIpc && RBIpc != \'unbound && ipcIsAliveProcess(RBIpc) then '
             'when(n > 0 hiRegTimer(sprintf(nil "%s(%%d)" n-1) 1)) '
             'else RBIpc = \'unbound RBStart())) '
-            'hiRegTimer("RBStop() %s(50)" 2)' % (callback, callback, callback)
+            'hiRegTimer("RBStop() %s(50)" 2))' % (callback, callback, callback)
         )
-        client.execute_skill(script, timeout=min(5, remaining()), retry_connect=False)
+        result = client.execute_skill(script, timeout=min(5, remaining()), retry_connect=False)
+        if (getattr(result, "metadata", None) or {}).get("skill_error"):
+            # The CIW answered with an error, so the timer was not set. Any other
+            # failure leaves the outcome open and is settled by looking below.
+            raise RuntimeError("The CIW rejected the restart request; the daemon was not restarted: "
+                               + "; ".join(result.errors))
         delay = 0.2
         while remaining() > 0:
             if self._legacy_ciw_birth(pid, remaining()) != birth:
