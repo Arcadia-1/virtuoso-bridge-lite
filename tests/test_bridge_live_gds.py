@@ -23,7 +23,7 @@ pytestmark = [
         reason="set VB_RUN_LIVE_TESTS=1 to run against a live Virtuoso session",
     ),
     # Transfers must use the client's real local tar (e.g. macOS bsdtar options).
-    pytest.mark.usefixtures("real_tar_detection"),
+    pytest.mark.usefixtures("real_tar_detection", "real_connection_state"),
 ]
 
 if os.getenv("VB_RUN_LIVE_TESTS") == "1" and os.getenv("VB_TEST_ENV_FILE"):

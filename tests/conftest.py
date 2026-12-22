@@ -7,8 +7,14 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _isolated_connection_state(monkeypatch, tmp_path, request):
-    """Offline transport tests must never inspect a developer's saved tunnels."""
+    """Offline transport tests must never inspect a developer's saved tunnels.
+
+    Tests against a running bridge need that state and request
+    ``real_connection_state``.
+    """
     if request.module.__name__.endswith("test_runtime_paths"):
+        return
+    if "real_connection_state" in request.fixturenames:
         return
     monkeypatch.setenv("VB_STATE_DIR", str(tmp_path / "bridge-state"))
     def legacy_state(profile=None):
@@ -16,6 +22,11 @@ def _isolated_connection_state(monkeypatch, tmp_path, request):
         return tmp_path / "legacy-state" / name
     monkeypatch.setattr("virtuoso_bridge.runtime_paths.legacy_cache_state_file", legacy_state)
     monkeypatch.setattr("virtuoso_bridge.transport.tunnel.legacy_cache_state_file", legacy_state)
+
+
+@pytest.fixture
+def real_connection_state():
+    """Connect through the tunnel or local setup that ``virtuoso-bridge start`` saved."""
 
 
 @pytest.fixture(autouse=True)

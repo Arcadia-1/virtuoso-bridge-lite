@@ -47,7 +47,7 @@ pytestmark = [
         reason="set VB_RUN_LIVE_TESTS=1 to run against a live Virtuoso session",
     ),
     # Transfers must use the client's real local tar (e.g. macOS bsdtar options).
-    pytest.mark.usefixtures("real_tar_detection"),
+    pytest.mark.usefixtures("real_tar_detection", "real_connection_state"),
 ]
 
 if os.getenv("VB_RUN_LIVE_TESTS") == "1" and os.getenv("VB_TEST_ENV_FILE"):
@@ -57,6 +57,7 @@ if os.getenv("VB_RUN_LIVE_TESTS") == "1" and os.getenv("VB_TEST_ENV_FILE"):
 
 from virtuoso_bridge import VirtuosoClient  # noqa: E402
 from virtuoso_bridge.models import ExecutionStatus  # noqa: E402
+from virtuoso_bridge.virtuoso.schematic.netlist import _NETLISTER_PROCESS_FILE  # noqa: E402
 from virtuoso_bridge.virtuoso.schematic.ops import (  # noqa: E402
     schematic_create_inst_by_master_name as inst,
     schematic_create_pin as pin,
@@ -116,12 +117,13 @@ def client(lib):
 
 
 def _assert_export_left_nothing(client, cell, exported):
-    """export_netlist netlists in its own run directory and removes it: neither
-    that directory nor a <projectDir>/<cell> tree may remain on the host."""
+    """export_netlist netlists in its own run directory, not <projectDir>/<cell>,
+    and removes it except for one file the netlister process keeps appending to."""
     project = _ok(client.execute_skill('simplifyFilename(envGetVal("asimenv.startup" "projectDir"))'))
-    for path in (exported["run_dir"], posixpath.join(project.strip().strip('"'), cell)):
-        found = _ok(client.execute_skill(f'isDir("{path}")')).strip()
-        assert found == "nil", f"export left {path} on the host"
+    tree = posixpath.join(project.strip().strip('"'), cell)
+    assert _ok(client.execute_skill(f'isDir("{tree}")')).strip() == "nil", f"export left {tree} on the host"
+    left = _ok(client.run_shell_command(f"find {shlex.quote(exported['run_dir'])} -type f")).split()
+    assert {posixpath.basename(path) for path in left} <= {_NETLISTER_PROCESS_FILE}, left
 
 
 def _rc(client, lib, cell, *, extra_pin=True):
@@ -213,7 +215,8 @@ def test_tall_blocking_form_is_reported_blocked(client):
     # The form cancels itself after 15 s, so the CIW recovers either way.
     guarded = VirtuosoClient.from_env(timeout=60)
     pid = guarded.get_virtuoso_pid()
-    guarded.dialogs.enable_guard(pid=pid, protect_inflight=True, timeout=15)
+    guarded.dialogs.enable_guard(pid=pid, protect_inflight=True, timeout=15,
+                                 local_gui=guarded.gui_runner is None)
     pending = guarded.execute_skill(_tall_form_skill(150), timeout=6)
     report = client.dialogs.inspect(pid=pid)
     handle = pending.metadata.get("request_handle")
@@ -227,7 +230,8 @@ def test_tall_blocking_form_is_reported_blocked(client):
 
 def test_recoverable_request_survives_client_timeout(client):
     guarded = VirtuosoClient.from_env(timeout=60)
-    guarded.dialogs.enable_guard(pid=guarded.get_virtuoso_pid(), protect_inflight=True, timeout=15)
+    guarded.dialogs.enable_guard(pid=guarded.get_virtuoso_pid(), protect_inflight=True, timeout=15,
+                                 local_gui=guarded.gui_runner is None)
     first = guarded.execute_skill('progn(sh("sleep 12") "slept")', timeout=6)
     assert first.metadata.get("outcome") == "unknown"
     handle = first.metadata["request_handle"]
@@ -599,7 +603,8 @@ def test_maestro_durable_job_reports_completed(client, maestro_rc, tmp_path):
     from virtuoso_bridge.virtuoso.maestro import MaestroJobManager
 
     _cell_name, session = maestro_rc
-    jobs = MaestroJobManager.from_client(client, local_root=tmp_path / "jobs")
+    jobs = MaestroJobManager.from_client(
+        client, local_root=tmp_path / "jobs", local_gui=client.gui_runner is None)
     job = jobs.submit(session=session, run_id=f"vb-live-{RUN}")
     deadline = time.monotonic() + 600
     while "completed" not in jobs.log(job) and time.monotonic() < deadline:

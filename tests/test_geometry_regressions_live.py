@@ -29,8 +29,11 @@ from virtuoso_bridge.virtuoso.layout.reader import (
     parse_layout_geometry_output,
 )
 
-pytestmark = pytest.mark.skipif(os.getenv("VB_RUN_LIVE_TESTS") != "1",
-                              reason="dedicated live Virtuoso session required")
+pytestmark = [
+    pytest.mark.skipif(os.getenv("VB_RUN_LIVE_TESTS") != "1",
+                       reason="dedicated live Virtuoso session required"),
+    pytest.mark.usefixtures("real_connection_state"),
+]
 
 
 @pytest.mark.parametrize("direction", ["right", "left", "up", "down"])
