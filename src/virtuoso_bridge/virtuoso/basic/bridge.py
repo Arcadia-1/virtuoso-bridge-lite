@@ -21,7 +21,13 @@ from typing import Any, Optional
 from virtuoso_bridge.env import load_vb_env
 from virtuoso_bridge import daemon_auth
 from virtuoso_bridge.profile import resolve_profile
-from virtuoso_bridge.virtuoso.basic.composition import LOST_ERROR_MESSAGE, compose_skill_script
+from virtuoso_bridge.virtuoso.basic.composition import (
+    CIW_LOG_LOCALS,
+    CIW_LOG_START,
+    LOST_ERROR_MESSAGE,
+    ciw_log_lines,
+    compose_skill_script,
+)
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoInterface, VirtuosoResult
 from virtuoso_bridge.virtuoso.docs_lookup import DocsLookup
 from virtuoso_bridge.virtuoso.ops import (
@@ -139,18 +145,11 @@ def _load_il_skill(path: str) -> str:
     """
     file = _escape_for_skill_evalstring_source(path)
     return (
-        "let((vbLog vbStart vbRun vbErr vbPort vbLine vbLines) "
-        "when(isCallable('hiGetLogFileName) && isCallable('hiFlushLogFile) "
-        "hiFlushLogFile() vbLog = hiGetLogFileName() "
-        "when(vbLog && isFile(vbLog) vbStart = fileLength(vbLog))) "
+        f"let(({CIW_LOG_LOCALS} vbRun vbErr) {CIW_LOG_START}"
         f'vbRun = errset(load("{file}") t) '
         "unless(vbRun "
         "vbErr = errset.errset "
-        "when(vbStart hiFlushLogFile() vbPort = infile(vbLog) "
-        "when(vbPort fileSeek(vbPort vbStart 0) "
-        'while(gets(vbLine vbPort) when(rexMatchp("[*]Error[*]" vbLine) '
-        'vbLines = cons(car(parseString(vbLine "\\n")) vbLines))) '
-        "close(vbPort))) "
+        f"""{ciw_log_lines('rexMatchp("[*]Error[*]" vbLine)')}"""
         'error("%s%s" if(and(nth(4 vbErr) stringp(car(nth(4 vbErr)))) '
         'car(nth(4 vbErr)) sprintf(nil "%L" vbErr)) '
         'if(vbLines strcat(" | " buildString(reverse(vbLines) " | ")) ""))) '
@@ -820,7 +819,7 @@ class VirtuosoClient(DocsLookup, VirtuosoInterface):
             "summary": "",
         }
 
-        if self._tunnel is not None:
+        if self._tunnel is not None and self.ssh_runner is not None:
             report["tunnel_process_alive"] = self.is_tunnel_alive
 
         result = self.execute_skill("1+1", timeout=timeout)
@@ -837,7 +836,8 @@ class VirtuosoClient(DocsLookup, VirtuosoInterface):
         elif report["tunnel_process_alive"] is False:
             parts.append("tunnel: DEAD")
         else:
-            parts.append("tunnel: not managed (local)")
+            parts.append("tunnel: none (no SSH in local mode)" if self._tunnel is not None
+                         else "tunnel: not managed by this client")
         parts.append(
             f"tcp {self._host}:{self._port}: "
             + ("OK" if report["tcp_reachable"] else "UNREACHABLE")
@@ -1381,6 +1381,8 @@ let((result winName ciwNum)
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(Path(source), destination)
+        except shutil.SameFileError:
+            pass  # already there: both paths name one file in local mode
         except OSError as exc:
             return VirtuosoResult(
                 status=ExecutionStatus.ERROR,
@@ -1427,6 +1429,8 @@ let((result winName ciwNum)
             target = Path(destination)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+        except shutil.SameFileError:
+            pass  # already there: both paths name one file in local mode
         except OSError as exc:
             return VirtuosoResult(
                 status=ExecutionStatus.ERROR,

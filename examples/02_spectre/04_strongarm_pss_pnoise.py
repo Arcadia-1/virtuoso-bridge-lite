@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _result_io import print_result_counts, print_timing_summary, save_summary_json
+from _result_io import print_result_counts, print_timing_summary, save_summary_json, use_pdk_models
 from assets.strongarm_cmp.analyze_strongarm_pss_pnoise import (
     extract_metrics,
     write_time_domain_plot,
@@ -77,14 +77,14 @@ def main(argv: list[str] | None = None) -> int:
         result = None
     else:
         RUN_NETLIST.write_text(
-            _build_netlist(BASE_NETLIST.read_text(encoding="utf-8"), vcm),
+            _build_netlist(use_pdk_models(BASE_NETLIST.read_text(encoding="utf-8")), vcm),
             encoding="utf-8",
         )
 
         print("[Run] Running StrongArm single-point PSS + Pnoise remotely ...")
         sim = SpectreSimulator.from_env(
             spectre_cmd=os.getenv("SPECTRE_CMD", "spectre"),
-            spectre_args=spectre_mode_args("spectre"),
+            spectre_args=spectre_mode_args("aps"),  # full-spectrum pnoise needs APS
             work_dir=OUT_DIR,
             output_format="psfascii",
         )

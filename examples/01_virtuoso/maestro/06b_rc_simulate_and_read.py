@@ -93,8 +93,7 @@ def main() -> int:
         # atomically with maeRunSimulation, then polls a marker file via SSH —
         # so the SKILL channel stays free during the wait.
         t0 = time.time()
-        history, _status = client.maestro.run_and_wait(session=session, timeout=600)
-        history_name = history.strip('"')
+        history_name, _status = client.maestro.run_and_wait(session=session, timeout=600)
         print(f"[sim] Done: {history_name} ({time.time() - t0:.1f}s)")
 
         # 3. Read structured results (per point × per output, with spec/pass).

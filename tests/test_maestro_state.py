@@ -25,6 +25,12 @@ class _Client:
         return SimpleNamespace(ok=not self.errors, errors=self.errors, output=output)
 
 
+@pytest.fixture(autouse=True)
+def existing_view(monkeypatch) -> None:
+    """The views these tests open exist; the check has its own test."""
+    monkeypatch.setattr(lifecycle, "_require_view", lambda *args: None)
+
+
 @pytest.mark.parametrize(
     ("title", "application", "access", "unsaved"),
     [

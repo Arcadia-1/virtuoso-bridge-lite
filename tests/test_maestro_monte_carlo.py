@@ -374,7 +374,7 @@ def test_run_requires_mc_mode_then_locks_completed_history(monkeypatch) -> None:
 
     def complete(*args, **kwargs):
         run_kwargs.update(kwargs)
-        return '"MonteCarlo.8"', "done"
+        return "MonteCarlo.8", "done"
 
     monkeypatch.setattr(mc, "run_and_wait", complete)
     before = MaestroHistory(name="MonteCarlo.8", locked=False, current=True)

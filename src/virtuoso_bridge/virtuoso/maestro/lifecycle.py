@@ -12,10 +12,11 @@ from __future__ import annotations
 import logging
 import os
 import shlex
+import time
 from pathlib import Path
 
 from virtuoso_bridge import VirtuosoClient
-from virtuoso_bridge.virtuoso.ops import escape_skill_string
+from virtuoso_bridge.virtuoso.ops import escape_skill_string, require_view_skill
 from virtuoso_bridge.virtuoso.maestro.reader.state import (
     get_session_state,
     list_session_states,
@@ -234,6 +235,22 @@ def _get_session_windows(client: VirtuosoClient) -> list[dict]:
     ]
 
 
+# The "*" in an ADE window title is redrawn a moment after a change or a save
+# (about 0.1 s on IC25.1); an immediate read still shows the state before it.
+SAVED_TITLE_WAIT = 2.0
+CHANGED_TITLE_WAIT = 0.5
+
+
+def _windows_once_clean(client: VirtuosoClient, session: str) -> list[dict]:
+    """The windows of *session*, waiting briefly for a save to show."""
+    deadline = time.monotonic() + SAVED_TITLE_WAIT
+    while True:
+        windows = [w for w in _get_session_windows(client) if w["session"] == session]
+        if len(windows) != 1 or windows[0]["modified"] is not True or time.monotonic() >= deadline:
+            return windows
+        time.sleep(0.1)
+
+
 def _close_background_sessions(client: VirtuosoClient) -> list[str]:
     """Close all non-GUI sessions (background + zombie). Returns closed session names.
 
@@ -364,6 +381,15 @@ def _find_session_for_cell(client: VirtuosoClient, lib: str, cell: str,
 # GUI session (required for simulation)
 # ---------------------------------------------------------------------------
 
+def _require_view(client: VirtuosoClient, lib: str, cell: str, view: str) -> None:
+    """Refuse a missing view before any window is closed for it, and before
+    Virtuoso can show its modal "Not Found" dialog."""
+    result = client.execute_skill(require_view_skill(lib, cell, view))
+    if result.errors:
+        raise RuntimeError(f"Cannot open {lib}/{cell}/{view}: {result.errors[0]}. "
+                           "open_session() creates a new Maestro view.")
+
+
 def open_gui_session(client: VirtuosoClient, lib: str, cell: str,
                      *, timeout: int = 60, view: str = "maestro") -> str:
     """Open maestro in GUI mode, ready for simulation. Returns session string.
@@ -384,6 +410,8 @@ def open_gui_session(client: VirtuosoClient, lib: str, cell: str,
 
     Returns the session string (e.g. "fnxSession3").
     """
+    _require_view(client, lib, cell, view)
+
     # Step 1: close background sessions
     closed_bg = _close_background_sessions(client)
     if closed_bg:
@@ -466,15 +494,14 @@ def close_gui_session(client: VirtuosoClient, session: str,
     """Close a GUI maestro session safely.
 
     Checks window state before closing:
-    - Editing with changes: saves first (if save=True), then closes
-    - Editing without changes: closes directly
+    - Editing: saves first (if save=True), then closes
     - Reading with changes: block; never promote or discard implicitly
     - Reading without changes: closes directly
     - Unknown access/unsaved state: block
 
     Args:
-        save: if True and an editable session has unsaved changes, save
-              and verify it is clean before closing. If False, discarding
+        save: if True, save an editable session and verify that it is
+              clean before closing. If False, discarding
               a positively identified modified window is explicit.
         timeout: budget (seconds) for each blocking SKILL call in the
               close path (hiCloseWindow and dbPurge).
@@ -511,21 +538,27 @@ def close_gui_session(client: VirtuosoClient, session: str,
             f"Cannot safely close session {session}: access or unsaved state is unknown."
         )
 
-    if target_window["modified"] and save:
-        if target_window["mode"] == "editing":
-            # Editing* — save, then close
-            logger.info("Saving modified Editing session %s", session)
-            escaped_session = escape_skill_string(session)
-            result = client.execute_skill(f'maeSaveSetup(?session "{escaped_session}")')
-            if result.errors:
-                raise RuntimeError(f"maeSaveSetup failed for {session}: {result.errors}")
-            refreshed = [w for w in _get_session_windows(client) if w["session"] == session]
-            if len(refreshed) != 1 or refreshed[0]["modified"] is not False:
-                raise RuntimeError(
-                    f"Session {session} was not confirmed clean after maeSaveSetup; refusing close."
-                )
-            target_window = refreshed[0]
-        else:
+    if save and target_window["mode"] == "editing":
+        # Save even when the title shows no change: one made just before this
+        # call is not in the title yet, and closing the window would then raise
+        # the modal "Save Setup" question.
+        logger.info("Saving Editing session %s", session)
+        escaped_session = escape_skill_string(session)
+        result = client.execute_skill(f'maeSaveSetup(?session "{escaped_session}")')
+        if result.errors:
+            raise RuntimeError(f"maeSaveSetup failed for {session}: {result.errors}")
+        refreshed = _windows_once_clean(client, session)
+        if len(refreshed) != 1 or refreshed[0]["modified"] is not False:
+            raise RuntimeError(
+                f"Session {session} was not confirmed clean after maeSaveSetup; refusing close."
+            )
+        target_window = refreshed[0]
+    else:
+        if not target_window["modified"]:
+            time.sleep(CHANGED_TITLE_WAIT)
+            settled = [w for w in _get_session_windows(client) if w["session"] == session]
+            target_window = settled[0] if len(settled) == 1 else target_window
+        if target_window["modified"] and save:
             raise RuntimeError(
                 f"Session {session} is read-only but reports unsaved changes; "
                 "refusing to promote or discard it implicitly."

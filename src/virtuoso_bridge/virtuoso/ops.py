@@ -78,6 +78,19 @@ def open_cell_view(
         f'"{escape_skill_string(mode)}")'
     )
 
+def require_view_skill(lib: str, cell: str, view: str) -> str:
+    """SKILL raising an error unless lib/cell/view exists on disk.
+
+    ``geOpen`` and ``deOpenCellView`` answer a missing cellview with a modal
+    dialog, which holds the CIW and every later request until someone closes it.
+    """
+    elib, ecell, eview = (escape_skill_string(part) for part in (lib, cell, view))
+    return (
+        f'unless(ddGetObj("{elib}" "{ecell}" "{eview}") '
+        f'error("cellview not found: %s/%s/%s" "{elib}" "{ecell}" "{eview}"))'
+    )
+
+
 def open_window(
     lib: str,
     cell: str,
@@ -101,6 +114,9 @@ def open_window(
     in the mode it has there; ``mode`` applies only when it is not open. A
     different mode makes Virtuoso raise its modal "Change Edit Mode" dialog,
     which blocks the session until someone answers it.
+
+    A cellview that does not exist is an error, raised before Virtuoso can
+    show its modal "Not Found" dialog. Mode ``"w"`` creates it instead.
     """
     elib = escape_skill_string(lib)
     ecell = escape_skill_string(cell)
@@ -108,6 +124,7 @@ def open_window(
     emode = escape_skill_string(mode)
     resolved_view_type = view_type or default_view_type_for(view)
     evtype = escape_skill_string(resolved_view_type)
+    must_exist = "" if mode == "w" else f"unless(held {require_view_skill(lib, cell, view)}) "
     return (
         f'let((existing) '
         f'existing = nil '
@@ -124,7 +141,8 @@ def open_window(
         f'    foreach(cv dbGetOpenCellViews() '
         f'      when(cv~>libName == "{elib}" && cv~>cellName == "{ecell}" '
         f'           && cv~>viewName == "{eview}" held = cv~>mode)) '
-        f'    window = geOpen(?lib "{elib}" ?cell "{ecell}" '
+        f'    {must_exist}'
+        f'window = geOpen(?lib "{elib}" ?cell "{ecell}" '
         f'      ?view "{eview}" ?viewType "{evtype}" '
         f'      ?mode if(held if(held == "r" "r" "a") "{emode}"))) '
         f'{_show_layout_hierarchy("window") if show_hierarchy else ""}) '

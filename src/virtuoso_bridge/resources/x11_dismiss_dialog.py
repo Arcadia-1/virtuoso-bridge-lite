@@ -39,6 +39,10 @@ KNOWN_MODAL_ACTIONS = {
     "ade assembler message 1749": "alt-o",
 }
 
+# Windows that look like dialogs, even with a modal state, but leave the CIW
+# free: SKILL kept answering while this one was displayed (IC25.1).
+NON_BLOCKING_TITLES = ("viva graph tip",)
+
 _INSPECTION_TIMEOUT_SECONDS = 2.0
 _INSPECTION_TOTAL_TIMEOUT_SECONDS = 15.0
 _MAX_INSPECTION_WINDOWS = 1024
@@ -1193,6 +1197,7 @@ def _is_inspection_dialog(record, classified):
         or record.get("container")
         or record.get("nonvisual_sentinel")
         or classified.get("kind") == "ciw"
+        or (record.get("title") or "").strip().lower() in NON_BLOCKING_TITLES
     ):
         return False
     if record.get("inspection_unknown"):

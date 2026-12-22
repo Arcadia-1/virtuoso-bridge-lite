@@ -27,7 +27,7 @@ from typing import Any
 from virtuoso_bridge import daemon_auth
 from virtuoso_bridge.env import load_vb_env, resolve_env_path
 from virtuoso_bridge.profile import resolve_profile
-from virtuoso_bridge.runtime_paths import legacy_cache_state_file, state_dir
+from virtuoso_bridge.runtime_paths import legacy_cache_state_file, make_private_dirs, state_dir
 from virtuoso_bridge.transport.remote_paths import (
     REMOTE_SCRATCH_ROOT_ENV,
     default_virtuoso_bridge_dir,
@@ -189,6 +189,27 @@ def _read_selection(profile: str | None = None) -> dict:
                                      "Inspect this file before selecting again." % (_selection_file(profile), exc)) from exc
 
 
+class UnsafeStateDirectoryError(ValueError):
+    """Another account could replace the connection state kept in a directory."""
+
+
+def _require_safe_ancestors(path: Path) -> None:
+    """Refuse *path* when another account may write to a directory above it."""
+    if os.name != "posix":
+        return
+    for ancestor in path.absolute().parents:
+        metadata = ancestor.lstat()
+        trusted_sticky = metadata.st_uid == 0 and bool(metadata.st_mode & stat.S_ISVTX)
+        if (not stat.S_ISDIR(metadata.st_mode) or ancestor.is_symlink()
+                or metadata.st_uid not in (0, os.geteuid())
+                or (metadata.st_mode & 0o022 and not trusted_sticky)):
+            raise UnsafeStateDirectoryError(
+                f"Unsafe directory for the bridge's connection state: {ancestor} "
+                f"(mode {stat.S_IMODE(metadata.st_mode):o}). It must be a real directory that belongs "
+                "to you or root, and neither the group nor others may write to it. "
+                f"Try: chmod go-w {shlex.quote(str(ancestor))}")
+
+
 def _read_private_json(path: Path, *, legacy_metadata: bool = False) -> Any:
     """Read only a private regular state file, checking the opened inode.
 
@@ -204,14 +225,8 @@ def _read_private_json(path: Path, *, legacy_metadata: bool = False) -> Any:
     if not stat.S_ISDIR(parent.st_mode) or path.parent.is_symlink():
         raise ValueError("State parent must be a real directory")
     mask = 0o022 if legacy_metadata else 0o077
-    if legacy_metadata and os.name == "posix":
-        for ancestor in path.absolute().parents:
-            metadata = ancestor.lstat()
-            trusted_sticky = metadata.st_uid == 0 and bool(metadata.st_mode & stat.S_ISVTX)
-            if (not stat.S_ISDIR(metadata.st_mode) or ancestor.is_symlink()
-                    or metadata.st_uid not in (0, os.geteuid())
-                    or (metadata.st_mode & 0o022 and not trusted_sticky)):
-                raise ValueError("Unsafe connection-state ancestor: " + str(ancestor))
+    if legacy_metadata:
+        _require_safe_ancestors(path)
     if os.name == "posix" and (parent.st_uid != os.geteuid() or parent.st_mode & mask):
         raise ValueError("State directory must belong to this user with private permissions")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -270,7 +285,7 @@ def _validate_state(state: Any) -> dict[str, Any]:
 
 def _write_private_json(path: Path, value: dict) -> None:
     """Publish one complete private state without discarding its predecessor."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_dirs(path.parent)
     if os.name == "posix":
         if path.parent.is_symlink() or path.parent.stat().st_uid != os.geteuid():
             raise ValueError("State directory must belong to this user and not be a symlink")
@@ -1190,7 +1205,7 @@ class SSHClient:
             work_dir = state_dir() / f"local_{self._profile}"
         else:
             work_dir = state_dir() / "local"
-        work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_private_dirs(work_dir)
 
         # Copy daemon and IL files into the work directory
         local_daemon = work_dir / daemon_local.name
@@ -1520,6 +1535,10 @@ class SSHClient:
 
     def warm(self, timeout: int = 15) -> None:
         """Full startup: discover, authenticate, and forward the selected instance."""
+        # State saved below an unsafe directory is never read back, so every
+        # later command would act as if nothing had been started.
+        make_private_dirs(state_dir())
+        _require_safe_ancestors(_state_file(self._profile, self.target))
         if self._discover_instances:
             self.discover_instance()
         if _is_localhost(self._remote_host):
@@ -2005,7 +2024,7 @@ class SSHClient:
 
     def save_state(self) -> None:
         """Save tunnel state so other processes can find the port."""
-        state_dir().mkdir(parents=True, exist_ok=True)
+        make_private_dirs(state_dir())
         is_local = _is_localhost(self._daemon_host)
         tunnel_pid = None
         tunnel_identity = None

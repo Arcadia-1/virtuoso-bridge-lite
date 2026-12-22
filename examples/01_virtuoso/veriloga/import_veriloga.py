@@ -48,7 +48,7 @@ PDK independence:
   so it works on any tech library Virtuoso supports.
 
 IC release dependency:
-  Tested on IC618 SP201.  The ``schViewToView`` argument names
+  Tested on IC618 SP201 and IC25.1 ISR7.  The ``schViewToView`` argument names
   (``"schSymbolToPinList"`` / ``"ahdlPinListToveriloga"``) are
   Cadence-defined and may rename across major IC releases; if a
   future release changes them, fix the constants below.
@@ -110,7 +110,7 @@ def _generate_veriloga_skeleton(
 ) -> None:
     """Drops a stub ``veriloga.va`` under ``<lib>/<cell>/veriloga/``."""
     r = client.execute_skill(
-        f'schViewToView("{lib}" "{cell}" nil nil "symbol" "veriloga" '
+        f'schViewToView("{lib}" "{cell}" "{lib}" "{cell}" "symbol" "veriloga" '
         f'"{_SCHEMA_TO_PINLIST}" "{_PINLIST_TO_VERILOGA}")'
     )
     if r.errors or not r.output or r.output.strip() in ("nil", ""):
@@ -135,7 +135,7 @@ def _overwrite_veriloga(
 
 def _reparse(client: VirtuosoClient, lib: str, cell: str) -> None:
     r = client.execute_skill(
-        f'ahdlUpdateViewInfo(?lib "{lib}" ?cell "{cell}" ?view "veriloga")'
+        f'ahdlUpdateViewInfo("{lib}" ?cell "{cell}" ?view "veriloga")'
     )
     if r.errors:
         raise RuntimeError(f"ahdlUpdateViewInfo failed: {r.errors[0]}")

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import re
 from pathlib import Path
 from typing import Any
 
+from virtuoso_bridge.env import load_vb_env
 from virtuoso_bridge.models import SimulationResult
 
 
@@ -17,6 +20,15 @@ TIMING_KEYS = (
     "parse_results",
     "total",
 )
+
+
+def use_pdk_models(netlist_text: str) -> str:
+    """Point the netlist's model include at ``VB_PDK_SPECTRE_INCLUDE``, if set."""
+    load_vb_env()
+    models = os.getenv("VB_PDK_SPECTRE_INCLUDE", "").strip()
+    if not models:
+        return netlist_text
+    return re.sub(r'(?m)^(\s*include\s+)"[^"]+"', lambda m: f'{m.group(1)}"{models}"', netlist_text)
 
 
 def save_waveforms_csv(data: dict[str, Any], path: Path) -> None:

@@ -759,7 +759,6 @@ def _impl_maestro_run(a: dict) -> dict:
     session = a["session"]
     history, status = c.maestro.run_and_wait(
         session=session, timeout=int(a.get("timeout", 1800)))
-    history = (history or "").strip().strip('"')
     if status != "done" or not history or history == "nil":
         response = _tool_error("Maestro completion was not confirmed; inspect this run before retrying.")
         response["structuredContent"] = {"session": session, "history": history,
@@ -791,7 +790,7 @@ def _spectre_sim(mode: str, timeout: int):
     from virtuoso_bridge.spectre.runner import SpectreSimulator, spectre_mode_args
     return SpectreSimulator.from_env(
         spectre_args=spectre_mode_args(mode), timeout=timeout,
-        work_dir=Path("./output"))
+        work_dir=Path("output").resolve())
 
 
 def _impl_spectre_run(a: dict) -> dict:

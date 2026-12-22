@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.skill_text import without_nil_check
 from virtuoso_bridge.virtuoso.maestro import (
     add_output,
     create_netlist_for_corner,
@@ -26,7 +27,7 @@ class _RecordingClient:
         self.ssh_runner = None
 
     def execute_skill(self, expression: str, **kwargs):
-        self.expressions.append(expression)
+        self.expressions.append(without_nil_check(expression))
         self.skill_kwargs.append(kwargs)
         return SimpleNamespace(errors=[], output="t")
 
@@ -121,7 +122,7 @@ def test_run_and_wait_uses_one_timeout_budget(monkeypatch) -> None:
 
     history, status = run_and_wait(client, run_mode="Monte Carlo Sampling", timeout=60)
 
-    assert (history, status) == ('"Interactive.1"', "done")
+    assert (history, status) == ("Interactive.1", "done")
     assert start_timeouts == [60]
     assert wait_timeouts == [48]
 
@@ -486,7 +487,7 @@ def test_delete_var_unquotes_default_session_and_escapes_names() -> None:
             self._responses = list(responses)
 
         def execute_skill(self, expression: str, **kwargs):
-            self.expressions.append(expression)
+            self.expressions.append(without_nil_check(expression))
             self.skill_kwargs.append(kwargs)
             return SimpleNamespace(errors=[], output=self._responses.pop(0))
 
@@ -509,7 +510,7 @@ def test_delete_var_unquotes_default_session_and_escapes_names() -> None:
 def test_delete_var_and_setup_corner_raise_when_no_default_session(raw_session: str) -> None:
     class _NilSessionClient(_RecordingClient):
         def execute_skill(self, expression: str, **kwargs):
-            self.expressions.append(expression)
+            self.expressions.append(without_nil_check(expression))
             return SimpleNamespace(errors=[], output=raw_session)
 
     with pytest.raises(RuntimeError, match="No active Maestro session"):
@@ -526,7 +527,7 @@ def test_setup_corner_unquotes_default_session_and_escapes_expressions() -> None
             self._responses = list(responses)
 
         def execute_skill(self, expression: str, **kwargs):
-            self.expressions.append(expression)
+            self.expressions.append(without_nil_check(expression))
             out = self._responses.pop(0) if self._responses else "t"
             return SimpleNamespace(errors=[], output=out)
 
@@ -637,7 +638,7 @@ def test_run_and_wait_polls_gui_runner_on_split_host(monkeypatch) -> None:
 
     history, status = run_and_wait(client, session="s1", timeout=10, dialog_check=False)
 
-    assert (history, status) == ('"Interactive.5"', "done")
+    assert (history, status) == ("Interactive.5", "done")
     assert daemon_commands == []
     assert gui_commands[:3] == [
         "rm -f /tmp/vb_sim_done_cafebabe",

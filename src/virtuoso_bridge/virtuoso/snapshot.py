@@ -37,6 +37,7 @@ _KIND_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(r"ADE\s+(?:Assembler|Explorer)\s+(?:Editing|Reading):"
                 r"\s+\S+\s+\S+\s+schematic\b"),                          "schematic"),
     (re.compile(r"Schematic Editor"),                                     "schematic"),
+    (re.compile(r"Symbol Editor"),                                        "symbol"),
     (re.compile(r"Layout Suite"),                                         "layout"),
     (re.compile(r"Visualization\s*&?\s*Analysis"),                        "waveform"),
     (re.compile(r"Waveform Window"),                                      "waveform"),
@@ -48,7 +49,7 @@ _KIND_PATTERNS: tuple[tuple[re.Pattern, str], ...] = (
 def classify_window(title: str) -> str:
     """Return the window-kind tag for a Virtuoso window title.
 
-    One of: ``maestro``, ``schematic``, ``layout``, ``waveform``,
+    One of: ``maestro``, ``schematic``, ``symbol``, ``layout``, ``waveform``,
     ``hierarchy``, ``ciw``, or ``unknown``.
 
     Pure function — exposed for callers that want classification without

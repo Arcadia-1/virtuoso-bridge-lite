@@ -451,7 +451,7 @@ client.maestro.set_spec("BW", "AC", gt="1G")
 
 ```python
 client.maestro.set_var("vdd", "1.35")
-client.maestro.get_var("vdd")  # => '"1.35"'
+client.maestro.get_var("vdd")  # => "1.35"; None when it is not set
 
 # Corner sweep
 client.maestro.set_var("vdd", "1.2 1.4", type_name="corner", type_value='("myCorner")')
@@ -465,8 +465,10 @@ client.maestro.set_var("vdd", "1.2 1.4", type_name="corner", type_value='("myCor
 | `client.maestro.set_parameter(name, value, *, type_name="", type_value="", session="")` | `maeSetParameter` | Add/update parameter |
 
 ```python
-client.maestro.set_parameter("cload", "1p")
-client.maestro.set_parameter("cload", "1p 2p", type_name="corner", type_value='("myCorner")')
+# name: library/cell/view/instance/parameter (a design variable needs set_var)
+client.maestro.set_parameter("myLib/tb/schematic/C0/c", "1p")
+client.maestro.set_parameter("myLib/tb/schematic/C0/c", "1p 2p",
+                             type_name="corner", type_value='("myCorner")')
 ```
 
 ## Write — Environment & Simulator Options

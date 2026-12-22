@@ -47,3 +47,46 @@ def protected_skill(body: str, cleanup: str) -> str:
         f"vbGuardErr = unless(vbGuardOk errset.errset)) {cleanup}) "
         f"if(vbGuardOk then car(vbGuardOk) else {_RAISE_GUARDED_ERROR}))"
     )
+
+
+# SKILL locals the two fragments below use.
+CIW_LOG_LOCALS = "vbLog vbStart vbPort vbLine vbLines"
+
+# Remember where CDS.log ends now.
+CIW_LOG_START = (
+    "when(isCallable('hiGetLogFileName) && isCallable('hiFlushLogFile) "
+    "hiFlushLogFile() vbLog = hiGetLogFileName() "
+    "when(vbLog && isFile(vbLog) vbStart = fileLength(vbLog))) "
+)
+
+
+def ciw_log_lines(test: str) -> str:
+    """SKILL leaving in ``vbLines`` (newest first) the CDS.log lines written
+    since :data:`CIW_LOG_START` for which *test*, a SKILL condition on
+    ``vbLine``, holds."""
+    return (
+        "when(vbStart hiFlushLogFile() vbPort = infile(vbLog) "
+        "when(vbPort fileSeek(vbPort vbStart 0) "
+        f"while(gets(vbLine vbPort) when({test} "
+        'vbLines = cons(car(parseString(vbLine "\\n")) vbLines))) '
+        "close(vbPort))) "
+    )
+
+
+def reported_nil_skill(call: str) -> str:
+    """SKILL that runs *call* and raises an error when it returns nil.
+
+    Many ``mae*`` functions report a refused change only by returning nil and
+    printing the reason in the CIW; that reason becomes the error's text.
+    """
+    name = call.split("(", 1)[0].strip()
+    lines = ciw_log_lines('pcreMatchp("(ERROR|WARNING) [(]|[*]Error[*]" vbLine)')
+    return (
+        f"let(({CIW_LOG_LOCALS} vbValue) {CIW_LOG_START}"
+        f"vbValue = {call} "
+        f"unless(vbValue {lines}"
+        # Each CDS.log line starts with a two-character type tag and a space.
+        f'error("%s" strcat("{name} returned nil: " if(vbLines '
+        'buildString(mapcar(lambda((vbText) substring(vbText 4)) reverse(vbLines)) " | ") '
+        '"no reason was printed in the CIW")))) vbValue)'
+    )

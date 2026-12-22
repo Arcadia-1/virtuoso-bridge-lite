@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.skill_text import without_nil_check
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
 from virtuoso_bridge.virtuoso.dialogs import DialogBlockedError, DialogInspection
 from virtuoso_bridge.virtuoso.maestro import writer
@@ -50,7 +51,7 @@ class _Client:
             self.dialogs = dialogs
 
     def execute_skill(self, code, timeout=None, **kwargs):
-        self.calls.append(code)
+        self.calls.append(without_nil_check(code))
         self.call_kwargs.append({"timeout": timeout, **kwargs})
         n = len(self.calls)
         if n in self.errors:

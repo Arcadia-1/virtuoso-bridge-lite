@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.skill_text import without_nil_check
 from virtuoso_bridge.transport.ssh import CommandResult, SSHRunner
 from virtuoso_bridge.virtuoso.basic.bridge import _load_il_skill
 from virtuoso_bridge.virtuoso.maestro import (
@@ -39,7 +40,7 @@ class _Client:
         self.ssh_runner = None
 
     def execute_skill(self, expression: str, **kwargs):
-        self.expressions.append(expression)
+        self.expressions.append(without_nil_check(expression))
         output = self._outputs.pop(0) if self._outputs else "t"
         return SimpleNamespace(errors=[], output=output)
 
@@ -118,7 +119,7 @@ def test_run_and_wait_without_check_is_unchanged(monkeypatch) -> None:
     monkeypatch.setattr(writer, "run_simulation", lambda *a, **k: '"Interactive.3"')
     monkeypatch.setattr(writer, "_wait_until_done", lambda *a, **k: "done")
     client = _Client()
-    assert run_and_wait(client, session="s1") == ('"Interactive.3"', "done")
+    assert run_and_wait(client, session="s1") == ("Interactive.3", "done")
     assert not any("readPath" in e for e in client.expressions)
 
 

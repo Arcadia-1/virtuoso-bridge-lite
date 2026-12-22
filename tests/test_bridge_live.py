@@ -591,7 +591,7 @@ def _remove_run_scratch(client, path, cell):
 def test_maestro_sweep_bandwidth_matches_analytic(client, lib, maestro_rc):
     cell, session = maestro_rc
     history, _status = client.maestro.run_and_wait(session=session, timeout=600)
-    results = client.maestro.read_results(session, lib=lib, cell=cell, history=history.strip('"'))
+    results = client.maestro.read_results(session, lib=lib, cell=cell, history=history)
     by_c = {p["parameters"]["c_val"]: p["outputs"]["BW"] for p in results["points"]}
     for c_val, farad in (("1p", 1e-12), ("100f", 100e-15)):
         expected = 1 / (2 * math.pi * 1e3 * farad)

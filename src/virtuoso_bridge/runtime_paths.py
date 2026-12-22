@@ -38,6 +38,24 @@ def _xdg_base(name: str, fallback: Path) -> Path:
     return Path(raw).expanduser() if raw else fallback
 
 
+def make_private_dirs(path: Path) -> Path:
+    """Create *path*, giving every directory this call creates mode 0700.
+
+    ``Path.mkdir(parents=True)`` applies its mode to the last directory only.
+    With umask 002 (the RHEL and Rocky default) the parents would be writable
+    by the group, and connection state below such a directory is refused.
+    """
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    path.mkdir(exist_ok=True)  # raises when something else has this name
+    return path
+
+
 def state_dir() -> Path:
     if (path := _env_path("VB_STATE_DIR")) is not None:
         return path

@@ -39,7 +39,6 @@ session = client.maestro.open_gui_session(LIB, CELL)
 # SKILL channel stays free during the wait.
 client.maestro.save_setup(LIB, CELL, session=session)
 history, status = client.maestro.run_and_wait(session=session, timeout=600)
-history = history.strip('"')
 print(f"Simulation {status}: {history}")
 
 # ── Step 4: Read results ─────────────────────────────────────────
@@ -80,7 +79,6 @@ def run_existing_session(client, lib, cell, session):
 
     client.maestro.save_setup(lib, cell, session=session)
     history, status = client.maestro.run_and_wait(session=session, timeout=600)
-    history = history.strip('"')
     results = client.maestro.read_results(
         session, lib=lib, cell=cell, history=history,
     )
@@ -99,6 +97,12 @@ popup recovery.
 2. Calls `maeRunSimulation(?callback "proc_name")` — callback is registered atomically with the simulation start (no race condition)
 3. Polls the marker file via SSH, or the local filesystem in local mode, without using the SKILL channel
 4. Returns `(history, status)` when marker appears
+
+A dialog that stops the run is reported instead of waiting out `timeout`: while
+the request is being accepted (ADE asks there about design variables without a
+value, "ADE Assembler Message 1610") and while the simulation runs. The raised
+`DialogBlockedError` names the dialog; nothing is dismissed. Answer it in
+Virtuoso, then check the histories before running again.
 
 `timeout` is one end-to-end budget shared by acceptance of the
 `maeRunSimulation` request and completion polling. Remote poll commands and
@@ -214,7 +218,6 @@ for val in ["1p", "2p", "5p", "10p"]:
     client.execute_skill(f'maeSetVar("CL" "{val}" ?session "{session}")')
     client.maestro.save_setup(LIB, CELL, session=session)
     history, status = client.maestro.run_and_wait(session=session, timeout=600)
-    history = history.strip('"')
     results = client.maestro.read_results(session, lib=LIB, cell=CELL, history=history)
     # ... process results ...
 ```
