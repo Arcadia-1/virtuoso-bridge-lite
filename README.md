@@ -64,7 +64,7 @@ If you use virtuoso-bridge in academic work, please cite:
   year         = {2026},
   howpublished = {GitHub repository},
   url          = {https://github.com/Arcadia-1/virtuoso-bridge-lite},
-  note         = {Version 1.1.2, MIT License}
+  note         = {Version 1.1.3, MIT License}
 }
 ```
 
