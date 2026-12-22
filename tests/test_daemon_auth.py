@@ -10,8 +10,6 @@ insecure opt-in still works end to end.
 from __future__ import annotations
 
 import errno
-import hashlib
-import hmac
 import importlib.util
 import json
 import os

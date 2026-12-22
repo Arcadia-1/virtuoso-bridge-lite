@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 
 from virtuoso_bridge.transport.ssh import CommandResult
-from tests.test_sos_cellview import PATH, ROOT, _Client, _nobj, _state
+from tests.test_sos_cellview import ROOT, _Client, _nobj, _state
 
 
 def _lock_nobj(*, status=5, owner="", checkout_time="", checkout_path="",

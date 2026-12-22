@@ -32,7 +32,6 @@ schematic-creation examples' job.
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
@@ -85,7 +84,7 @@ def main() -> int:
     print(f"[step 1/2] ensure_maestro_view({lib!r}, {cell!r})")
     ensure_maestro_view(client, lib, cell)
 
-    print(f"[step 2/2] open_gui_session — should now succeed without dialog")
+    print("[step 2/2] open_gui_session — should now succeed without dialog")
     session = client.maestro.open_gui_session(lib, cell)
     print(f"           opened: {session!r}")
 

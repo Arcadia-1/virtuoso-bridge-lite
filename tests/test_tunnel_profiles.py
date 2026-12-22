@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
 from virtuoso_bridge.transport.ssh import CommandResult
 from virtuoso_bridge.transport.tunnel import (
     SSHClient,
@@ -176,7 +175,6 @@ def test_restart_cli_reports_identity_refusal_and_closes(monkeypatch, capsys) ->
 
 from virtuoso_bridge.transport.tunnel import (  # noqa: E402
     _remote_port_occupancy_cmd,
-    _update_env_file,
 )
 
 

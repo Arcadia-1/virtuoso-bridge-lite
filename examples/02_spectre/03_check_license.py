@@ -12,7 +12,6 @@ Usage::
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -66,7 +65,7 @@ def main() -> int:
         print(f"  Path             : {spectre_path}")
     if version:
         print(f"  Version          : {version}")
-    print(f"  Active licenses  :")
+    print("  Active licenses  :")
     _format_licenses(licenses)
     print(f"  Installation probe: {'OK' if ok else 'NOT OK'}")
     print("  A simulation is needed to verify checkout for a specific mode.")

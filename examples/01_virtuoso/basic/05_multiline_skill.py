@@ -35,7 +35,7 @@ def check(name, got, expected):
 
 
 print(f"\n{'='*60}")
-print(f"Multi-line SKILL Tests")
+print("Multi-line SKILL Tests")
 print(f"{'='*60}\n")
 
 

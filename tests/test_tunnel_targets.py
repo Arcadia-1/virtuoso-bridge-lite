@@ -155,7 +155,6 @@ def test_stale_state_cannot_drive_clients_or_stop(state_root, monkeypatch, remot
 
 def test_auto_mode_requires_selection_even_if_old_fixed_port_is_live(state_root, monkeypatch):
     from virtuoso_bridge.virtuoso.basic.bridge import VirtuosoClient
-    from virtuoso_bridge.daemon_auth import DaemonAuthError
     import time
     _configure(monkeypatch, *A)
     monkeypatch.setenv("VB_AUTO_SESSIONS", "1")

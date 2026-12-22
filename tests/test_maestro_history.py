@@ -84,7 +84,7 @@ def test_list_histories_accepts_empty_inventory() -> None:
     "payload",
     [
         "nil",
-        f'("WRONG" "ok" nil)',
+        '("WRONG" "ok" nil)',
         f'("{TAG}" "ok" (("a" maybe nil)))',
         f'("{TAG}" "ok" (("a" (t) nil)))',
         f'("{TAG}" "ok" (("a" nil nil) ("a" t nil)))',
@@ -378,7 +378,6 @@ def test_delete_history_raises_outcome_unknown_on_recoverable_metadata_and_keeps
     ],
 )
 def test_transport_outcome_unknown_returns_false_for_not_started(tmp_path, metadata) -> None:
-    from virtuoso_bridge.virtuoso.maestro import history as history_mod
 
     failed = _result(ok=False, errors=["Shared CIW request not sent"], metadata=metadata)
     assert transport_outcome_unknown(failed) is False

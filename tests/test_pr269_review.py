@@ -1,5 +1,4 @@
 """Behavioral regressions for PR #269's compatibility and selection review."""
-import json
 import os
 
 import pytest

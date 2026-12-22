@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-import types
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
