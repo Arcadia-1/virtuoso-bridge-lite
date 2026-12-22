@@ -139,6 +139,7 @@ class LayoutOps:
         finalization_reserve: float = 30.0,
         cleanup_policy: Literal["success", "always", "never"] = "success",
         recovery_hook: Callable[[], object] | None = None,
+        object_map: str | Path | None = None,
     ) -> GdsExportResult:
         """Export one layout to GDS using XStream Out."""
         from virtuoso_bridge.virtuoso.layout.streamout import export_gds
@@ -157,6 +158,7 @@ class LayoutOps:
             finalization_reserve=finalization_reserve,
             cleanup_policy=cleanup_policy,
             recovery_hook=recovery_hook,
+            object_map=object_map,
         )
 
 

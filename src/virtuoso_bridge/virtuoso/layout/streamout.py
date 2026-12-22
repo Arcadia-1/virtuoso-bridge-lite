@@ -110,6 +110,7 @@ class _ExportInputs:
     output_path: Path
     log_path: Path
     stream_map: Path
+    object_map: Path | None
     timeout: float
     poll_interval: float
     skill_timeout: float
@@ -133,6 +134,7 @@ class _RemoteExportPaths:
     gds: PurePosixPath
     log: PurePosixPath
     stream_map: PurePosixPath
+    object_map: PurePosixPath
 
 
 @dataclass(frozen=True)
@@ -487,6 +489,7 @@ def _validate_export_inputs(
     skill_timeout: float,
     finalization_reserve: float,
     cleanup_policy: CleanupPolicy,
+    object_map: str | Path | None = None,
 ) -> _ExportInputs:
     normalized_library = _require_nonempty_string("library", library)
     normalized_cell = _require_nonempty_string("cell", cell)
@@ -511,6 +514,17 @@ def _validate_export_inputs(
         or _paths_alias(normalized_log, normalized_stream_map)
     ):
         raise ValueError("output_path, log_path, and stream_map must be distinct")
+    normalized_object_map = None
+    if object_map is not None:
+        normalized_object_map = Path(object_map).expanduser().resolve()
+        if not normalized_object_map.is_file():
+            raise FileNotFoundError(
+                f"object_map is not an existing regular file: {normalized_object_map}"
+            )
+        if _paths_alias(normalized_output, normalized_object_map) or _paths_alias(
+            normalized_log, normalized_object_map
+        ):
+            raise ValueError("output_path, log_path, and object_map must be distinct")
 
     normalized_timeout = _positive_finite_float("timeout", timeout)
     normalized_poll_interval = _positive_finite_float(
@@ -536,6 +550,7 @@ def _validate_export_inputs(
         output_path=normalized_output,
         log_path=normalized_log,
         stream_map=normalized_stream_map,
+        object_map=normalized_object_map,
         timeout=normalized_timeout,
         poll_interval=normalized_poll_interval,
         skill_timeout=normalized_skill_timeout,
@@ -696,6 +711,7 @@ def export_gds(
     finalization_reserve: float = 30.0,
     cleanup_policy: CleanupPolicy = "success",
     recovery_hook: Callable[[], object] | None = None,
+    object_map: str | Path | None = None,
 ) -> GdsExportResult:
     """Export one layout to GDS using a fresh XStream staging directory."""
     inputs = _validate_export_inputs(
@@ -710,6 +726,7 @@ def export_gds(
         skill_timeout=skill_timeout,
         finalization_reserve=finalization_reserve,
         cleanup_policy=cleanup_policy,
+        object_map=object_map,
     )
     budget = _Budget.start(
         inputs.timeout,
@@ -800,6 +817,7 @@ def _export_gds_remote(
             gds=run_dir / "output.gds",
             log=run_dir / "xstream.log",
             stream_map=run_dir / "stream.map",
+            object_map=run_dir / "object.map",
         )
     except Exception as exc:
         return _remote_error_result(
@@ -839,39 +857,43 @@ def _export_gds_remote(
         )
 
     warnings: list[str] = []
-    try:
-        upload_response = getattr(client, "upload_file")(
-            inputs.stream_map,
-            paths.stream_map.as_posix(),
-            timeout=budget.timeout(finalizing=False),
-        )
-        warnings.extend(_response_warnings(upload_response))
-        upload_errors, upload_status, _upload_output = response_fields(
-            upload_response
-        )
-    except Exception as exc:
-        return _remote_error_result(
-            inputs,
-            budget,
-            f"failed to upload remote XStream stream map: {exc}",
-            warnings=warnings,
-            remote_run_dir=remote_run_dir,
-            remote_files_retained=True,
-            timed_out=_exception_timed_out(exc),
-        )
-    if not _response_succeeded(upload_status):
-        detail = "; ".join(upload_errors) or (
-            "upload returned non-success status without errors: "
-            f"{upload_status!r}"
-        )
-        return _remote_error_result(
-            inputs,
-            budget,
-            f"failed to upload remote XStream stream map: {detail}",
-            warnings=warnings,
-            remote_run_dir=remote_run_dir,
-            remote_files_retained=True,
-        )
+    uploads = [("stream map", inputs.stream_map, paths.stream_map)]
+    if inputs.object_map is not None:
+        uploads.append(("object map", inputs.object_map, paths.object_map))
+    for label, local_map, remote_map in uploads:
+        try:
+            upload_response = getattr(client, "upload_file")(
+                local_map,
+                remote_map.as_posix(),
+                timeout=budget.timeout(finalizing=False),
+            )
+            warnings.extend(_response_warnings(upload_response))
+            upload_errors, upload_status, _upload_output = response_fields(
+                upload_response
+            )
+        except Exception as exc:
+            return _remote_error_result(
+                inputs,
+                budget,
+                f"failed to upload remote XStream {label}: {exc}",
+                warnings=warnings,
+                remote_run_dir=remote_run_dir,
+                remote_files_retained=True,
+                timed_out=_exception_timed_out(exc),
+            )
+        if not _response_succeeded(upload_status):
+            detail = "; ".join(upload_errors) or (
+                "upload returned non-success status without errors: "
+                f"{upload_status!r}"
+            )
+            return _remote_error_result(
+                inputs,
+                budget,
+                f"failed to upload remote XStream {label}: {detail}",
+                warnings=warnings,
+                remote_run_dir=remote_run_dir,
+                remote_files_retained=True,
+            )
 
     request = XStreamExportRequest(
         library=inputs.library,
@@ -881,6 +903,9 @@ def _export_gds_remote(
         layer_map=paths.stream_map.as_posix(),
         log_file=paths.log.as_posix(),
         run_dir=remote_run_dir,
+        object_map=(
+            paths.object_map.as_posix() if inputs.object_map is not None else None
+        ),
     )
     skill_errors: tuple[str, ...] = ()
     cleanup_failures: tuple[str, ...] = ()
@@ -1838,6 +1863,7 @@ def _remote_paths_are_owned(paths: _RemoteExportPaths) -> bool:
         and paths.gds == paths.run_dir / "output.gds"
         and paths.log == paths.run_dir / "xstream.log"
         and paths.stream_map == paths.run_dir / "stream.map"
+        and paths.object_map == paths.run_dir / "object.map"
         and "\\" not in paths.run_dir.as_posix()
     )
 
@@ -1976,6 +2002,7 @@ def _export_gds_local(
         layer_map=str(inputs.stream_map),
         log_file=str(paths.log),
         run_dir=str(paths.run_dir),
+        object_map=str(inputs.object_map) if inputs.object_map is not None else None,
     )
     skill_errors: tuple[str, ...] = ()
     cleanup_failures: tuple[str, ...] = ()

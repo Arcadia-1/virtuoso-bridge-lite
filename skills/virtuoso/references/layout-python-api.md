@@ -47,6 +47,10 @@ else:
 The parameterized smoke example at
 `examples/01_virtuoso/layout/15_export_gds.py` exposes the same controls.
 
+Pass `object_map=Path("pdk/object.map")` when the process supplies an XStream
+object map. It is optional and handled like `stream_map`, including the upload
+in remote mode. Without it the form's current **Object Map** value is used.
+
 The export sets the XStream Out form fields it needs and restores them after
 launching, except **Show Completion Message Box**: Virtuoso reads it when the
 non-blocking translation finishes, and a checked box raises a modal dialog that
