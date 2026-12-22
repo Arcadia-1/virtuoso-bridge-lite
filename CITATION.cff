@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use virtuoso-bridge in academic work, please cite this software using the metadata below."
 type: software
 title: "Virtuoso-Bridge: An Agent-Native Bridge for Remote Analog and Mixed-Signal Design Automation"
-version: "1.1.0"
+version: "1.1.1"
 date-released: 2026-12-22
 license: MIT
 repository-code: "https://github.com/Arcadia-1/virtuoso-bridge-lite"
