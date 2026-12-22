@@ -132,9 +132,44 @@ dismisses no dialog; apply its fixes yourself. It sends no SKILL while the
 daemon's lane is busy or a dialog blocks the CIW. Without a running tunnel or
 daemon, the checks that need one report SKIP, while the scratch directory,
 Spectre and documentation are still checked over SSH. A PDK's first-use form
-otherwise blocks the first bridge request that touches its technology; for a
-headless Virtuoso, initialise the technology in `.cdsinit` or the `-restore`
-script before the bridge is used, e.g. `techGetTechFile(ddGetObj("<pdkLib>"))`.
+otherwise blocks the first bridge request that touches its technology; see
+[headless Virtuoso](#headless-virtuoso) for loading it up front.
+
+## Headless Virtuoso
+
+A `virtuoso -nograph` session serves `eval`, `load`, schematic and layout edits,
+netlisting and GDS export without a display. Start one of your own instead of
+sharing a CIW someone is working in. Windows, screenshots, forms and Maestro GUI
+sessions still need a display, e.g. `xvfb-run`.
+
+Run `virtuoso-bridge start` first; it prints the `load(...)` line. Then, in
+`sh` or `bash` on the Virtuoso host, from the folder with the project's `cds.lib`:
+
+```sh
+echo 'load("/path/printed/by/start/virtuoso_setup.il")' > startup.il
+mkfifo stdin.fifo
+nohup virtuoso -nograph -log session.log -restore startup.il <> stdin.fifo > stdout.log 2>&1 &
+```
+
+- `<> stdin.fifo` keeps standard input open. With `/dev/null`, a startup script
+  that fails leaves Virtuoso at a prompt that has already reached end-of-file: it
+  neither exits nor answers.
+- Load the bridge first in `startup.il`. An error stops the rest of that file,
+  and with the bridge loaded you can run the remaining setup through it and see
+  what failed.
+- `.cdsinit` still runs. If it loads a bridge as well, add `-nocdsinit`.
+- Start-up takes from twenty seconds to a few minutes. Keep the session and reuse
+  it rather than starting one per script; `virtuoso-bridge status` reports when it
+  is ready.
+- Load a PDK's technology before using it, so that a first-use form cannot block
+  a request: `virtuoso-bridge eval 'techGetTechFile(ddGetObj("<pdkLib>"))'`.
+
+Save your work, then stop the session. The timer lets the request return before
+Virtuoso exits, and the daemon stops with it:
+
+```bash
+virtuoso-bridge eval 'hiRegTimer("exit()" 10)'
+```
 
 ## Existing configuration under an isolated agent home
 
