@@ -23,6 +23,7 @@ from virtuoso_bridge.virtuoso.maestro.monte_carlo import (
     run_monte_carlo_and_wait,
 )
 from virtuoso_bridge.virtuoso.maestro.reader.state import MaestroSessionState
+from virtuoso_bridge.virtuoso.response import transport_outcome_unknown
 
 
 def _result(output: str = "t", *, ok: bool = True, errors=(), metadata=None):
@@ -568,7 +569,7 @@ def test_configure_unknown_with_save_and_mismatch_does_not_claim_visible(monkeyp
 )
 def test_transport_outcome_unknown_returns_false_for_not_started(monkeypatch, metadata) -> None:
     res = _result(ok=False, errors=["Shared CIW request not sent: blocked"], metadata=metadata)
-    assert mc._transport_outcome_unknown(res) is False
+    assert transport_outcome_unknown(res) is False
 
     requested = MonteCarloConfig(points=200)
     monkeypatch.setattr(mc, "get_monte_carlo_config", lambda *args, **kwargs: MonteCarloConfig())

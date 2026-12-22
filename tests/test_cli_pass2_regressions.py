@@ -585,3 +585,14 @@ def test_cli_x11_handlers_always_close_ssh_runner(monkeypatch, capsys, raise_err
         assert cli.cli_bootstrap(window_id="0x10") == 1
     assert runner.closed == 1
     capsys.readouterr()
+
+
+def test_client_closes_its_tunnel_once_even_when_collected_later() -> None:
+    import gc
+
+    closed: list[str] = []
+    client = VirtuosoClient(tunnel=SimpleNamespace(close=lambda: closed.append("tunnel")))
+    client.close()
+    del client
+    gc.collect()
+    assert closed == ["tunnel"]

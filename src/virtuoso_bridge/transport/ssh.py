@@ -36,6 +36,7 @@ from virtuoso_bridge.transport.transfer import (
     build_tar_upload_plans,
     build_text_upload_plan,
     discard_stage,
+    drain_stream,
     install_staged_item,
     install_staged_path,
 )
@@ -545,21 +546,6 @@ def _as_text(value: bytes | str | None) -> str:
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
     return value
-
-
-def _drain_binary_stream(
-    stream: Any,
-    chunks: list[bytes],
-    failures: "queue.Queue[BaseException]",
-) -> None:
-    try:
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                return
-            chunks.append(chunk)
-    except BaseException as exc:  # noqa: BLE001
-        failures.put(exc)
 
 
 def _stop_pipeline(
@@ -1548,7 +1534,7 @@ class SSHRunner:
                     raise OSError("Failed to allocate local tar pipes")
                 streams.extend([tar_process.stdout, tar_process.stderr])
                 stderr_worker = threading.Thread(
-                    target=_drain_binary_stream,
+                    target=drain_stream,
                     args=(tar_process.stderr, tar_stderr_chunks, failures),
                     daemon=True,
                 )
@@ -1643,7 +1629,7 @@ class SSHRunner:
         if ssh_process.stderr is not None:
             streams.append(ssh_process.stderr)
             stderr_worker = threading.Thread(
-                target=_drain_binary_stream,
+                target=drain_stream,
                 args=(ssh_process.stderr, ssh_stderr_chunks, failures),
                 daemon=True,
             )

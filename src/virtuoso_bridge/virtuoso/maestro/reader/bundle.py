@@ -160,14 +160,6 @@ _TAIL_PROBES_TEMPLATE: tuple[str, ...] = (
     'errset(asiGetAnalogRunDir(asiGetSession("{sess}")))',
 )
 
-_PROBES_TEMPLATE: tuple[str, ...] = (
-    _HEAD_PROBES_TEMPLATE
-    + ('errset(maeGetEnabledAnalysis("{test}" ?session "{sess}"))',)
-    + _TEST_ENV_PROBES_TEMPLATE
-    + _TAIL_PROBES_TEMPLATE
-)
-
-
 def full_bundle(client: VirtuosoClient, *,
                 sess: str, lib: str, cell: str, view: str) -> dict:
     """Two SKILL round-trips → ``raw_sections`` + path-derivation hints.

@@ -370,7 +370,6 @@ def test_inspection_shares_remaining_budget(monkeypatch):
 
 
 def test_receipt_response_size_is_bounded(monkeypatch):
-    import socket
 
     class LargeResponse:
         def __enter__(self):

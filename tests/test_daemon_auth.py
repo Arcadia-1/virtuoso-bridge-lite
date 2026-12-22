@@ -10,13 +10,10 @@ insecure opt-in still works end to end.
 from __future__ import annotations
 
 import errno
-import hashlib
-import hmac
 import importlib.util
 import json
 import os
 import select
-import shutil
 import socket
 import subprocess
 import sys
@@ -26,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.daemon_pythons import DAEMON_PYTHONS
 from virtuoso_bridge import daemon_auth
 from virtuoso_bridge.models import ExecutionStatus
 from virtuoso_bridge.transport.ssh import CommandResult
@@ -871,13 +869,9 @@ def _wait_for_listener(proc: subprocess.Popen, port: int) -> None:
 class TestRealDaemon:
     # Keep the simulated CIW input pipe open while testing TCP authentication.
     # A closed IPC pipe now terminates the worker even when it is otherwise idle.
-    @pytest.mark.parametrize("version,interpreter", [
-        ("3", sys.executable), ("27", shutil.which("python2.7")),
-    ])
-    def test_parallel_daemons_need_distinct_ports(self, tmp_path, version, interpreter):
-        if interpreter is None:
-            pytest.skip("Python 2.7 is unavailable")
-        daemon_src = _resources_dir() / f"ramic_bridge_daemon_{version}.py"
+    @pytest.mark.parametrize("interpreter", DAEMON_PYTHONS)
+    def test_parallel_daemons_need_distinct_ports(self, tmp_path, interpreter):
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         token_path = tmp_path / "bridge_token"
         env = {key: value for key, value in os.environ.items() if not key.startswith("RB_")}
         env["RB_TOKEN_PATH"] = str(token_path)
@@ -933,7 +927,7 @@ class TestRealDaemon:
                     proc.communicate(timeout=5)
 
     def test_rejects_unauthenticated_and_mismatched_requests(self, tmp_path) -> None:
-        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         token_path = tmp_path / "bridge_token"
         port = _free_port()
         env = dict(os.environ, RB_TOKEN_PATH=str(token_path))
@@ -968,7 +962,7 @@ class TestRealDaemon:
                 proc.communicate(timeout=5)
 
     def test_signed_handshake_and_replay_protection(self, tmp_path) -> None:
-        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         token_path = tmp_path / "bridge_token"
         port = _free_port()
         env = dict(os.environ, RB_TOKEN_PATH=str(token_path))
@@ -1020,19 +1014,9 @@ class TestRealDaemon:
                 proc.kill()
                 proc.communicate(timeout=5)
 
-    @pytest.mark.parametrize(
-        ("daemon_name", "interpreter"),
-        [
-            ("ramic_bridge_daemon_3.py", sys.executable),
-            ("ramic_bridge_daemon_27.py", shutil.which("python2.7")),
-        ],
-    )
-    def test_configured_nonce_cache_over_tcp(
-        self, tmp_path, daemon_name, interpreter
-    ) -> None:
-        if interpreter is None:
-            pytest.skip("Python 2.7 is unavailable")
-        daemon_src = _resources_dir() / daemon_name
+    @pytest.mark.parametrize("interpreter", DAEMON_PYTHONS)
+    def test_configured_nonce_cache_over_tcp(self, tmp_path, interpreter) -> None:
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         token_path = tmp_path / "bridge_token"
         port = _free_port()
         env = dict(
@@ -1075,7 +1059,7 @@ class TestRealDaemon:
                 proc.communicate(timeout=5)
 
     def test_missing_token_is_fatal_unless_explicitly_opted_in(self, tmp_path) -> None:
-        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         blocker = tmp_path / "blocker"
         blocker.write_text("not a directory")
         port = _free_port()
@@ -1118,19 +1102,20 @@ class TestRealDaemon:
                 proc.kill()
                 proc.communicate(timeout=5)
 
+    @pytest.mark.parametrize("interpreter", DAEMON_PYTHONS)
     def test_connection_limit_signed_busy_triggers_retry_under_token_auth(
-        self, tmp_path
+        self, interpreter, tmp_path
     ) -> None:
         """Hitting _MAX_CONNECTIONS under token auth returns a signed BusyError
         that retries cleanly (both on handshake and execute) instead of raising
         a false DaemonAuthError, while unauthorized peers get AuthError."""
-        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         token_path = tmp_path / "bridge_token"
         port = _free_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith("RB_")}
         env["RB_TOKEN_PATH"] = str(token_path)
         proc = subprocess.Popen(
-            [sys.executable, str(daemon_src), "127.0.0.1", str(port)],
+            [interpreter, str(daemon_src), "127.0.0.1", str(port)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=env,
         )
@@ -1242,10 +1227,11 @@ class TestRealDaemon:
                 proc.kill()
                 proc.communicate(timeout=5)
 
+    @pytest.mark.parametrize("interpreter", DAEMON_PYTHONS)
     def test_connection_limit_retry_under_explicit_auth_off(
-        self, tmp_path, monkeypatch
+        self, interpreter, tmp_path, monkeypatch
     ) -> None:
-        daemon_src = _resources_dir() / "ramic_bridge_daemon_3.py"
+        daemon_src = _resources_dir() / "ramic_bridge_daemon.py"
         blocker = tmp_path / "blocker"
         blocker.write_text("not a dir")
         port = _free_port()
@@ -1254,7 +1240,7 @@ class TestRealDaemon:
         env[daemon_auth.DAEMON_UNAUTH_OPTIN_ENV] = "1"
         monkeypatch.setenv(daemon_auth.UNAUTH_OPTIN_ENV, "1")
         proc = subprocess.Popen(
-            [sys.executable, str(daemon_src), "127.0.0.1", str(port)],
+            [interpreter, str(daemon_src), "127.0.0.1", str(port)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env=env,
         )
@@ -1317,7 +1303,7 @@ class TestRealDaemon:
 
 def test_daemon_scripts_compile() -> None:
     resources = _resources_dir()
-    for name in ("ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py"):
+    for name in ("ramic_bridge_daemon.py", "ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py"):
         rc = subprocess.run(
             [sys.executable, "-m", "py_compile", str(resources / name)],
             capture_output=True,
@@ -1331,14 +1317,14 @@ def test_py27_daemon_source_is_pure_ascii() -> None:
     One stray em-dash makes the py2 daemon die with SyntaxError before it
     can serve anything, so this is an encoding regression guard.
     """
-    data = (_resources_dir() / "ramic_bridge_daemon_27.py").read_bytes()
+    data = (_resources_dir() / "ramic_bridge_daemon.py").read_bytes()
     data.decode("ascii")
 
 
 def test_py27_daemon_has_constant_time_compare_fallback() -> None:
     """hmac.compare_digest only exists from python2.7.7; the py2 daemon must
     ship a constant-time fallback for older 2.7 patch releases."""
-    src = (_resources_dir() / "ramic_bridge_daemon_27.py").read_text(encoding="ascii")
+    src = (_resources_dir() / "ramic_bridge_daemon.py").read_text(encoding="ascii")
     assert "_compare_digest = _hmac.compare_digest" in src
     assert "except AttributeError" in src
     assert "_compare_digest(expected" in src  # the verification path uses it
@@ -1352,7 +1338,7 @@ def test_py27_daemon_has_constant_time_compare_fallback() -> None:
 
 
 def _import_py3_daemon(monkeypatch, tmp_path, nonce_cache_max=None):
-    """Import the actual ramic_bridge_daemon_3.py with fcntl/stdin stubbed."""
+    """Import the actual ramic_bridge_daemon.py with fcntl/stdin stubbed."""
     import types
 
     fcntl_stub = types.SimpleNamespace(
@@ -1374,7 +1360,7 @@ def _import_py3_daemon(monkeypatch, tmp_path, nonce_cache_max=None):
         monkeypatch.setenv("RB_NONCE_CACHE_MAX", nonce_cache_max)
     monkeypatch.setattr(sys, "argv", ["daemon", "127.0.0.1", "1"])
     spec = importlib.util.spec_from_file_location(
-        "vb_real_daemon_under_test", str(_resources_dir() / "ramic_bridge_daemon_3.py")
+        "vb_real_daemon_under_test", str(_resources_dir() / "ramic_bridge_daemon.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -1655,54 +1641,6 @@ def test_sshclient_ensure_daemon_token_local_mode_uses_filesystem(token_home) ->
     token = client.ensure_daemon_token()
     assert daemon_auth.is_valid_token(token)
     assert token == daemon_auth.read_local_token()
-
-
-@pytest.mark.parametrize("pause", [None, BlockingIOError(errno.EAGAIN, "not ready")])
-@pytest.mark.parametrize("prefix", [b"", b"\x02par"])
-def test_real_daemon_waits_for_nonblocking_response(tmp_path, monkeypatch, pause, prefix):
-    module = _import_py3_daemon(monkeypatch, tmp_path)
-    remaining = b"tial\x1e" if prefix else b"\x02partial\x1e"
-    chunks = iter([*(bytes([c]) for c in prefix), pause,
-                   *(bytes([c]) for c in remaining)])
-
-    def read(_):
-        item = next(chunks)
-        if isinstance(item, Exception):
-            raise item
-        return item
-
-    monkeypatch.setattr(sys.stdin.buffer, "read", read)
-    assert module.read_until_delimiter() == b"\x02partial"
-
-
-@pytest.mark.parametrize("prefix", [b"", b"\x02partial"])
-def test_real_daemon_reports_eof_without_timeout(tmp_path, monkeypatch, prefix):
-    module = _import_py3_daemon(monkeypatch, tmp_path)
-    chunks = iter([*(bytes([c]) for c in prefix), b""])
-    monkeypatch.setattr(sys.stdin.buffer, "read", lambda _: next(chunks))
-    response = module.read_until_delimiter()
-    assert response.startswith(b"\x15")
-    assert b"EOF" in response
-    assert b"TimeoutError" not in response
-
-
-@pytest.mark.parametrize("prefix", [b"", b"\x02partial"])
-@pytest.mark.parametrize("pause", [None, BlockingIOError(errno.EAGAIN, "not ready")])
-def test_real_daemon_nonblocking_wait_obeys_timeout(tmp_path, monkeypatch, prefix, pause):
-    module = _import_py3_daemon(monkeypatch, tmp_path)
-    chunks = iter(bytes([c]) for c in prefix)
-
-    def read(_):
-        try:
-            return next(chunks)
-        except StopIteration:
-            module.timeout_flag = True
-            if isinstance(pause, Exception):
-                raise pause
-            return pause
-
-    monkeypatch.setattr(sys.stdin.buffer, "read", read)
-    assert module.read_until_delimiter() == b"\x15TimeoutError"
 
 
 @pytest.mark.parametrize(

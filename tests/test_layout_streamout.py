@@ -751,7 +751,7 @@ def test_layout_ops_export_gds_delegates_all_arguments(
         captured.append((args, kwargs))
         return sentinel
 
-    monkeypatch.setattr(layout_api, "export_gds", fake_export_gds)
+    monkeypatch.setattr(streamout, "export_gds", fake_export_gds)
 
     result = layout_api.LayoutOps(owner).export_gds(
         "worklib",

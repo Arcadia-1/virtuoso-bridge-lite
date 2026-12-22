@@ -397,10 +397,6 @@ def looks_like_hex_mac(text: str | bytes) -> bool:
     return len(chunk) == MAC_LEN and all(c in _HEX for c in chunk)
 
 
-def is_valid_nonce(nonce: str | None) -> bool:
-    return bool(nonce) and 16 <= len(nonce) <= 128 and all(c in _HEX for c in nonce)
-
-
 # ---------------------------------------------------------------------------
 # Response verification (client side)
 # ---------------------------------------------------------------------------

@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import socket
 import subprocess
 import sys
@@ -11,6 +10,7 @@ import time
 
 import pytest
 
+from tests.daemon_pythons import DAEMON_PYTHONS
 from virtuoso_bridge import daemon_auth
 
 
@@ -20,14 +20,9 @@ TOKEN = "ab" * 32
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux owner process lifecycle")
-@pytest.mark.parametrize("version,python", [
-    ("3", sys.executable),
-    ("27", shutil.which("python2.7")),
-])
+@pytest.mark.parametrize("python", DAEMON_PYTHONS)
 @pytest.mark.parametrize("state", ["idle", "receiving", "waiting_for_skill"])
-def test_daemon_exits_when_owner_dies_with_ipc_pipes_still_open(tmp_path, version, python, state):
-    if python is None:
-        pytest.skip("Python 2.7 is unavailable")
+def test_daemon_exits_when_owner_dies_with_ipc_pipes_still_open(tmp_path, python, state):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -37,7 +32,7 @@ def test_daemon_exits_when_owner_dies_with_ipc_pipes_still_open(tmp_path, versio
     # cdsServIpc. Killing the owner must work without pipe EOF or client input.
     owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     daemon = subprocess.Popen(
-        [python, str(RESOURCES / ("ramic_bridge_daemon_%s.py" % version)), "127.0.0.1", str(port)],
+        [python, str(RESOURCES / "ramic_bridge_daemon.py"), "127.0.0.1", str(port)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         env=dict(os.environ, RB_TOKEN_PATH=str(token_path), RB_VIRTUOSO_PID=str(owner.pid),
                  RB_VIRTUOSO_BOOT_ID=Path("/proc/sys/kernel/random/boot_id").read_text().strip()),
@@ -88,14 +83,10 @@ def test_daemon_exits_when_owner_dies_with_ipc_pipes_still_open(tmp_path, versio
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux owner process lifecycle")
-@pytest.mark.parametrize("version,python", [
-    ("3", sys.executable), ("27", shutil.which("python2.7")),
-])
+@pytest.mark.parametrize("python", DAEMON_PYTHONS)
 @pytest.mark.parametrize("owner_kind", ["absent", "collision", "unknown_host", "missing_pid"])
 @pytest.mark.parametrize("state", ["idle", "timed_out"])
-def test_foreign_owner_never_uses_local_pid(tmp_path, version, python, owner_kind, state):
-    if python is None:
-        pytest.skip("Python 2.7 is unavailable")
+def test_foreign_owner_never_uses_local_pid(tmp_path, python, owner_kind, state):
     token_path = tmp_path / "token"
     token_path.write_text(TOKEN)
     with socket.socket() as probe:
@@ -112,7 +103,7 @@ def test_foreign_owner_never_uses_local_pid(tmp_path, version, python, owner_kin
     elif owner_kind == "missing_pid":
         env.pop("RB_VIRTUOSO_PID")
     daemon = subprocess.Popen(
-        [python, str(RESOURCES / ("ramic_bridge_daemon_%s.py" % version)), "127.0.0.1", str(port)],
+        [python, str(RESOURCES / "ramic_bridge_daemon.py"), "127.0.0.1", str(port)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
     )
     try:

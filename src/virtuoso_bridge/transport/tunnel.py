@@ -312,17 +312,18 @@ def _find_ramic_bridge_il() -> Path:
     )
 
 
-def _find_ramic_bridge_daemon(python_major: int) -> Path:
-    filename = "ramic_bridge_daemon_3.py" if python_major >= 3 else "ramic_bridge_daemon_27.py"
-    try:
-        resources = importlib.resources.files("virtuoso_bridge.virtuoso.basic.resources")
-        daemon_ref = resources / filename
-        with importlib.resources.as_file(daemon_ref) as daemon_path:
-            if daemon_path.is_file():
-                return daemon_path
-    except (ModuleNotFoundError, FileNotFoundError, TypeError):
-        pass
-    raise FileNotFoundError(f"Cannot locate {filename} in virtuoso_bridge.virtuoso.basic.resources.")
+# Everything a generated or shared bundle holds besides virtuoso_setup.il. The
+# versioned daemon names let a CIW that loaded an earlier bundle still restart.
+DAEMON_BUNDLE_FILES = (
+    "ramic_bridge.il",
+    "ramic_bridge_daemon.py",
+    "ramic_bridge_daemon_3.py",
+    "ramic_bridge_daemon_27.py",
+    "ramic_owner.py",
+    "ramic_request_recovery.py",
+    "ramic_registry.py",
+    "ramic_paths.py",
+)
 
 
 def _find_ramic_helper(filename: str) -> Path:
@@ -438,7 +439,7 @@ def _remote_port_occupancy_cmd(port: int) -> str:
         f"if (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) "
         f"| awk '{{print $4}}' | grep -E ':{port}$' >/dev/null 2>&1; then "
         f"if pgrep -u \"$(id -un 2>/dev/null)\" -f "
-        f"'ramic_bridge_daemon_(3|27)\\.py.* {port}$' >/dev/null 2>&1; then "
+        f"'ramic_bridge_daemon(_3|_27)?\\.py.* {port}$' >/dev/null 2>&1; then "
         f"echo OWN; else echo FOREIGN; fi; else echo FREE; fi"
     )
 
@@ -1036,14 +1037,12 @@ class SSHClient:
         runner = self._require_deployment_runner()
         daemon_runner = self._require_runner()
         if self._discover_instances:
-            python_cmd, python_major, _ = self._detect_remote_python()
-            self._publish_generated_setup(runner, python_cmd, python_major)
+            python_cmd = self._detect_remote_python()[0]
+            self._publish_generated_setup(runner, python_cmd)
             return
         self._deconflict_remote_port(daemon_runner)
-        python_cmd, python_major, _python_minor = self._detect_remote_python()
-        daemon_local = _find_ramic_bridge_daemon(
-            3 if python_major >= 3 else 2
-        )
+        python_cmd = self._detect_remote_python()[0]
+        daemon_local = _find_ramic_helper("ramic_bridge_daemon.py")
         recovery_local = _find_ramic_helper("ramic_request_recovery.py")
         owner_local = _find_ramic_helper("ramic_owner.py")
         registry_local = _find_ramic_helper("ramic_registry.py")
@@ -1176,13 +1175,11 @@ class SSHClient:
             return
 
         if self._discover_instances:
-            self._publish_generated_setup(None, sys.executable, sys.version_info[0])
+            self._publish_generated_setup(None, sys.executable)
             return
 
         python_cmd = sys.executable
-        python_major = sys.version_info[0]
-
-        daemon_local = _find_ramic_bridge_daemon(python_major)
+        daemon_local = _find_ramic_helper("ramic_bridge_daemon.py")
         recovery_local = _find_ramic_helper("ramic_request_recovery.py")
         owner_local = _find_ramic_helper("ramic_owner.py")
         registry_local = _find_ramic_helper("ramic_registry.py")
@@ -1243,17 +1240,17 @@ class SSHClient:
             raise ValueError("--replace-setup cannot replace VB_DAEMON_SETUP; install a new versioned bundle")
         self._replace_setup = True
 
-    def _publish_generated_setup(self, runner: SSHRunner | None, python: str, major: int) -> None:
+    def _publish_generated_setup(self, runner: SSHRunner | None, python: str) -> None:
         if self._shared_setup:
             raise ValueError("Shared installation is never overwritten by the client")
         root = instance_scratch_root(runner) if runner is not None else str(state_dir())
         destination = root + ("/daemon" if runner is not None else "/local")
-        daemon = "ramic_bridge_daemon_3.py" if major >= 3 else "ramic_bridge_daemon_27.py"
-        names = ("ramic_bridge.il", "ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py",
-                 "ramic_owner.py", "ramic_request_recovery.py", "ramic_registry.py", "ramic_paths.py")
-        files = {name: _find_ramic_helper(name).read_text(encoding="utf-8") for name in names}
+        files = {
+            name: _find_ramic_helper(name).read_text(encoding="utf-8")
+            for name in DAEMON_BUNDLE_FILES
+        }
         files["virtuoso_setup.il"] = _generate_virtuoso_setup_il(
-            destination + "/" + daemon, destination + "/ramic_bridge.il", python,
+            destination + "/ramic_bridge_daemon.py", destination + "/ramic_bridge.il", python,
             port=0, scratch_root=self._instance_root(),
             listen_all=self._listen_all)
         if self._listen_all:

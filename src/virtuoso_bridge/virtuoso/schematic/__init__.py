@@ -6,6 +6,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Literal, TYPE_CHECKING
 
+from virtuoso_bridge._lazy import lazy_exports
 from virtuoso_bridge.virtuoso.schematic.editor import SchematicEditor
 from virtuoso_bridge.virtuoso.schematic.ops import (
     schematic_check,
@@ -34,34 +35,6 @@ from virtuoso_bridge.virtuoso.schematic.netlist import (
     schematic_export_netlist_skill,
     schematic_import_netlist_skill,
 )
-from virtuoso_bridge.virtuoso.schematic.planner import (
-    ConstraintDiagnostic,
-    ConstraintLevel,
-    ConstraintStrength,
-    DeviceKind,
-    DifferentialPairConstraint,
-    GridPlacement,
-    GridPositionConstraint,
-    PlannedInstance,
-    PlannedPin,
-    ReadbackMismatch,
-    SchematicInstanceSpec,
-    SchematicPinSpec,
-    SchematicPlan,
-    SchematicPlanRequest,
-    SchematicPlanner,
-    SchematicPlannerConfig,
-    SchematicPlanningError,
-    SchematicReadbackReport,
-    infer_device_kind,
-)
-from virtuoso_bridge.virtuoso.schematic.exact_geometry import (
-    ExactGeometryConfig,
-    orient_offset,
-    pin_orientation,
-    solve_exact_geometry,
-    source_orientation,
-)
 from virtuoso_bridge.virtuoso.schematic.diagnostics import (
     CheckSaveStatus,
     DiagnosticSeverity,
@@ -70,22 +43,95 @@ from virtuoso_bridge.virtuoso.schematic.diagnostics import (
     check_and_save_schematic,
     schematic_check_save_diagnostics_skill,
 )
-from virtuoso_bridge.virtuoso.schematic.manifest import (
-    apply_terminal_escape_detours,
-    capture_import_result,
-    capture_schematic_cell,
-    import_manifest_circuit,
-    import_schematic_manifest,
-    load_process_map,
-    load_schematic_manifest,
-    plan_manifest_circuit,
-    prepare_schematic_for_process,
-    validate_process_master_offsets,
-    verify_manifest_circuit,
-)
 
 if TYPE_CHECKING:
     from virtuoso_bridge import VirtuosoClient
+    from virtuoso_bridge.virtuoso.schematic.planner import (
+        ConstraintDiagnostic,
+        ConstraintLevel,
+        ConstraintStrength,
+        DeviceKind,
+        DifferentialPairConstraint,
+        GridPlacement,
+        GridPositionConstraint,
+        PlannedInstance,
+        PlannedPin,
+        ReadbackMismatch,
+        SchematicInstanceSpec,
+        SchematicPinSpec,
+        SchematicPlan,
+        SchematicPlanRequest,
+        SchematicPlanner,
+        SchematicPlannerConfig,
+        SchematicPlanningError,
+        SchematicReadbackReport,
+        infer_device_kind,
+    )
+    from virtuoso_bridge.virtuoso.schematic.exact_geometry import (
+        ExactGeometryConfig,
+        orient_offset,
+        pin_orientation,
+        solve_exact_geometry,
+        source_orientation,
+    )
+    from virtuoso_bridge.virtuoso.schematic.manifest import (
+        apply_terminal_escape_detours,
+        capture_import_result,
+        capture_schematic_cell,
+        import_manifest_circuit,
+        import_schematic_manifest,
+        load_process_map,
+        load_schematic_manifest,
+        plan_manifest_circuit,
+        prepare_schematic_for_process,
+        validate_process_master_offsets,
+        verify_manifest_circuit,
+    )
+
+# Large modules most callers never touch; loaded when one of their names is used.
+__getattr__ = lazy_exports(__name__, {
+    "planner": (
+        "ConstraintDiagnostic",
+        "ConstraintLevel",
+        "ConstraintStrength",
+        "DeviceKind",
+        "DifferentialPairConstraint",
+        "GridPlacement",
+        "GridPositionConstraint",
+        "PlannedInstance",
+        "PlannedPin",
+        "ReadbackMismatch",
+        "SchematicInstanceSpec",
+        "SchematicPinSpec",
+        "SchematicPlan",
+        "SchematicPlanRequest",
+        "SchematicPlanner",
+        "SchematicPlannerConfig",
+        "SchematicPlanningError",
+        "SchematicReadbackReport",
+        "infer_device_kind",
+    ),
+    "exact_geometry": (
+        "ExactGeometryConfig",
+        "orient_offset",
+        "pin_orientation",
+        "solve_exact_geometry",
+        "source_orientation",
+    ),
+    "manifest": (
+        "apply_terminal_escape_detours",
+        "capture_import_result",
+        "capture_schematic_cell",
+        "import_manifest_circuit",
+        "import_schematic_manifest",
+        "load_process_map",
+        "load_schematic_manifest",
+        "plan_manifest_circuit",
+        "prepare_schematic_for_process",
+        "validate_process_master_offsets",
+        "verify_manifest_circuit",
+    ),
+})
 
 
 class _UseReaderDefault:
@@ -192,6 +238,8 @@ class SchematicOps:
         config: SchematicPlannerConfig | None = None,
     ) -> SchematicPlan:
         """Create a deterministic, constraint-checked schematic plan."""
+        from virtuoso_bridge.virtuoso.schematic.planner import SchematicPlanner
+
         return SchematicPlanner(config).plan(request)
 
     def create_from_plan(
@@ -242,6 +290,7 @@ class SchematicOps:
         timeout: int = 180,
     ) -> dict[str, Any]:
         """Import exact-coordinate schematic manifests through mapped PDKs."""
+        from virtuoso_bridge.virtuoso.schematic.manifest import import_schematic_manifest
 
         return import_schematic_manifest(
             self._owner,
@@ -263,6 +312,7 @@ class SchematicOps:
         margin: float = 0.75,
     ) -> list[Path]:
         """Capture all generated schematics named in an import result."""
+        from virtuoso_bridge.virtuoso.schematic.manifest import capture_import_result
 
         return capture_import_result(
             self._owner,

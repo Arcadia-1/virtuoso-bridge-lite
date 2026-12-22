@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
 from virtuoso_bridge.transport.ssh import CommandResult
 from virtuoso_bridge.transport.tunnel import (
     SSHClient,
@@ -176,7 +175,6 @@ def test_restart_cli_reports_identity_refusal_and_closes(monkeypatch, capsys) ->
 
 from virtuoso_bridge.transport.tunnel import (  # noqa: E402
     _remote_port_occupancy_cmd,
-    _update_env_file,
 )
 
 
@@ -214,7 +212,7 @@ def test_occupancy_cmd_targets_port() -> None:
     cmd = _remote_port_occupancy_cmd(65061)
     assert ":65061$" in cmd
     assert "pgrep" in cmd and "id -un" in cmd
-    assert r"ramic_bridge_daemon_(3|27)\.py.* 65061$" in cmd
+    assert r"ramic_bridge_daemon(_3|_27)?\.py.* 65061$" in cmd
 
 
 def test_deconflict_shifts_off_foreign_listener(monkeypatch) -> None:
@@ -700,7 +698,6 @@ def test_start_warns_when_it_replaced_a_setup_for_another_port(monkeypatch, caps
 
 
 def test_restart_exits_nonzero_when_the_daemon_restart_fails(monkeypatch) -> None:
-    monkeypatch.setattr(cli, "_start_one", lambda: 0)
     monkeypatch.setattr(cli, "_restart_daemon_one", lambda profile: False)
     monkeypatch.setattr(
         "virtuoso_bridge.transport.tunnel.SSHClient",

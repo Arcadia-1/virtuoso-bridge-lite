@@ -8,19 +8,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import posixpath
-import re
 import stat
 import sys
 
-from virtuoso_bridge.transport.tunnel import _find_ramic_helper, _generate_virtuoso_setup_il
-
-
-def _daemon_major(python: str) -> str:
-    base = posixpath.basename(python.strip()).lower()
-    if re.match(r"^python2(?:\.\d+|$)", base):
-        return "27"
-    return "3"
+from virtuoso_bridge.transport.tunnel import (
+    DAEMON_BUNDLE_FILES,
+    _find_ramic_helper,
+    _generate_virtuoso_setup_il,
+)
 
 
 def install(destination: Path, python: str = "python3", scratch_root: str | None = None) -> Path:
@@ -37,8 +32,7 @@ def install(destination: Path, python: str = "python3", scratch_root: str | None
         raise ValueError("Scratch root must be absolute or start with ~/")
     destination.mkdir(mode=0o700)  # exclusive; keep incomplete contents private
     destination.chmod(0o700)
-    for name in ("ramic_bridge.il", "ramic_bridge_daemon_3.py", "ramic_bridge_daemon_27.py",
-                 "ramic_owner.py", "ramic_request_recovery.py", "ramic_registry.py", "ramic_paths.py"):
+    for name in DAEMON_BUNDLE_FILES:
         target = destination / name
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as stream:
@@ -46,9 +40,8 @@ def install(destination: Path, python: str = "python3", scratch_root: str | None
             os.fchmod(stream.fileno(), 0o644)
     # The launcher contains no user, project, identity-file or fixed-port data.
     setup = destination / "virtuoso_setup.il"
-    major = _daemon_major(python)
     source = _generate_virtuoso_setup_il(
-        (destination / ("ramic_bridge_daemon_%s.py" % major)).as_posix(),
+        (destination / "ramic_bridge_daemon.py").as_posix(),
         (destination / "ramic_bridge.il").as_posix(), python, port=0,
         scratch_root=scratch_root)
     fd = os.open(setup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)

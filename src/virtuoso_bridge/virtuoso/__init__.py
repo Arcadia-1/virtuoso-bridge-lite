@@ -13,6 +13,10 @@ Top-level helpers:
                kind of Virtuoso window is focused)
 """
 
+from virtuoso_bridge._lazy import lazy_exports
+
 from .snapshot import classify_window, snapshot
+
+__getattr__ = lazy_exports(__name__, {})
 
 __all__ = ["snapshot", "classify_window"]

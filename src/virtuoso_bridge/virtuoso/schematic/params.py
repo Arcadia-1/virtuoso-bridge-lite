@@ -128,7 +128,7 @@ def _resolve_active_schematic_lib_cell(client: VirtuosoClient) -> tuple[str, str
     result = client.execute_skill(skill)
     if result.errors:
         raise RuntimeError(f"resolve active schematic failed: {result.errors[0]}")
-    out = decode_skill_output(result.output).strip().strip('"')
+    out = decode_skill_output(result.output).strip()
     if not out or "|" not in out:
         raise ValueError("no active schematic cellview")
     return tuple(out.split("|", 1))  # type: ignore[return-value]
@@ -152,7 +152,7 @@ def _resolve_instance_master(
     result = client.execute_skill(skill)
     if result.errors:
         raise RuntimeError(f"resolve instance master failed for {inst_name}: {result.errors[0]}")
-    out = decode_skill_output(result.output).strip().strip('"')
+    out = decode_skill_output(result.output).strip()
     if not out or "|" not in out:
         raise ValueError(f"instance not found: {inst_name}")
     return tuple(out.split("|", 1))  # type: ignore[return-value]

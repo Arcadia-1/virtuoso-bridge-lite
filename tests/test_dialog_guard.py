@@ -8,7 +8,7 @@ import pytest
 from virtuoso_bridge import VirtuosoClient, cli, daemon_auth
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
 from virtuoso_bridge.virtuoso import x11
-from virtuoso_bridge.virtuoso.dialogs import DialogBlockedError, DialogInspection, DialogTarget
+from virtuoso_bridge.virtuoso.dialogs import DialogBlockedError, DialogTarget
 from virtuoso_bridge.virtuoso.maestro import writer
 
 

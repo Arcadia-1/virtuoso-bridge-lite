@@ -6,7 +6,6 @@ import argparse
 import concurrent.futures
 import os
 import re
-import shlex
 import sys
 import time
 from collections.abc import Callable
@@ -347,11 +346,6 @@ def _wait_for_tunnel_running(profile: str | None, timeout: float = 5.0) -> bool:
         time.sleep(0.25)
 
 
-def _start_one() -> int:
-    """Start tunnel for the current profile (read from _CLI_PROFILE)."""
-    return _start_one_profile(_get_cli_profile())
-
-
 def cli_start(selected_port: int | None = None, *, replace_setup: bool = False) -> int:
     _load_cli_env()
     profile = _get_cli_profile()
@@ -470,35 +464,6 @@ def _close_quietly(resource: object) -> None:
         close()
 
 
-def _state_or_local_daemon_token(state: dict | None, profile: str | None) -> str | None:
-    """Token for a bare diagnostics client: SSH fetch or local read.
-
-    The token never lives in state.json (normally readable); it is fetched
-    over SSH for remote daemons or read from the local token file.  Both
-    fallbacks are read-only — the daemon (or `local()`) provisions the file;
-    diagnostics never create one and never raise.
-    """
-    from virtuoso_bridge import daemon_auth
-    from virtuoso_bridge.transport.tunnel import _is_localhost
-
-    remote = bool((state or {}).get("remote_host")) and not _is_localhost(
-        (state or {}).get("remote_host")
-    )
-    if remote:
-        ssh = None
-        try:
-            from virtuoso_bridge.transport.tunnel import SSHClient
-
-            ssh = SSHClient.from_env(keep_remote_files=True, profile=profile)
-            return ssh.read_daemon_token()
-        except Exception as exc:
-            print(f"[warning] daemon token unavailable: {exc}")
-            return None
-        finally:
-            _close_quietly(ssh)
-    return daemon_auth.read_local_token()
-
-
 def _describe_lane(caps: dict | None) -> str:
     """The daemon's IPC lane state from its handshake, unless it is idle."""
     lane = (caps or {}).get("lane")
@@ -532,14 +497,6 @@ def _print_stale_daemon_hint() -> None:
     print("    RBStop()")
     print("    load(\".../virtuoso_setup.il\")")
     print("  If that does not clear it, use RBStopAll() before loading again.")
-
-
-def _print_cross_user_daemon_failure(error: str) -> None:
-    from virtuoso_bridge.daemon_guard import OVERRIDE_ENV
-
-    print("\n[daemon identity] FAILED")
-    print(f"  {error}")
-    print(f"  Set {OVERRIDE_ENV}=1 only if this cross-user connection is intentional.")
 
 
 def _print_status(selected_port: int | None = None) -> int:
@@ -835,7 +792,6 @@ def cli_license() -> int:
     from virtuoso_bridge.transport.tunnel import _is_localhost
     from virtuoso_bridge.spectre.runner import SpectreSimulator
 
-    suffix = f"_{profile}" if profile else ""
     configured_host = remote_host_roles_from_os(profile, load=False).spectre_host or ""
 
     ssh = None
@@ -1465,53 +1421,12 @@ _EXPORT_VISIO_OPTS: dict = {
 
 
 def _docs_client():
-    """Client for documentation commands, which only use SSH to the docs host.
-
-    ``VirtuosoClient.from_env()`` also asks a running daemon to prove its
-    owner through the CIW, so documentation lookups failed whenever the CIW
-    was busy or blocked by a dialog. A running daemon is consulted only as a
-    fallback, when SSH discovery finds no documentation at all.
-    """
+    """Client for documentation lookups that does not touch the CIW."""
     from virtuoso_bridge import VirtuosoClient
     from virtuoso_bridge.profile import resolve_profile
-    from virtuoso_bridge.transport.tunnel import SSHClient
+    from virtuoso_bridge.virtuoso.docs_lookup import open_docs_client
 
-    profile = resolve_profile(_get_cli_profile())
-    ssh = SSHClient.from_env(keep_remote_files=True, profile=profile)
-    client = VirtuosoClient(host="127.0.0.1", port=ssh.port, tunnel=ssh)
-    # Consulted only when SSH discovery finds no documentation.
-    client._install_root_probe = lambda: _running_daemon_install_root(profile)
-    return client
-
-
-def _running_daemon_install_root(profile: str | None) -> str | None:
-    """Install root reported by an already running bridge daemon, or None.
-
-    Documentation fallback for sites whose non-interactive shells cannot find
-    Virtuoso (tools only behind site wrapper commands). Only an existing
-    tunnel is reused, through the normal authenticated and identity-checked
-    client; nothing is started, restarted or deployed. Any failure (no
-    tunnel, busy or blocked CIW, failed checks) means "no fallback".
-    """
-    from virtuoso_bridge import VirtuosoClient
-    from virtuoso_bridge.transport.tunnel import SSHClient
-    from virtuoso_bridge.virtuoso.basic.bridge import _INSTALL_ROOT_QUERY_TIMEOUT
-
-    client = None
-    try:
-        if not SSHClient.is_running(profile):
-            return None
-        client = VirtuosoClient.from_env(
-            profile=profile,
-            timeout=int(_INSTALL_ROOT_QUERY_TIMEOUT),
-            log_to_ciw=False,
-        )
-        return client._query_install_root()
-    except Exception:  # noqa: BLE001 - a fallback must not fail the lookup
-        return None
-    finally:
-        if client is not None:
-            client.close()
+    return open_docs_client(VirtuosoClient, resolve_profile(_get_cli_profile()))
 
 
 def _docs_host_label(client) -> str:
@@ -1912,7 +1827,6 @@ def cli_snapshot() -> int:
     """
     _load_cli_env()
     import json
-    import re
     import sys
     from virtuoso_bridge import VirtuosoClient
     from virtuoso_bridge.virtuoso import snapshot as poly_snapshot
@@ -2272,6 +2186,12 @@ def build_parser() -> argparse.ArgumentParser:
                             help="Daemon Python executable on the Cadence host (default: python3)")
     sp_install.add_argument("--scratch-root",
                             help="Registry root shared with clients; default: daemon environment, then /tmp/virtuoso_bridge_<user>")
+
+    subparsers.add_parser(
+        "mcp", help="Serve the bridge to an MCP client over stdio",
+        description="Started by an MCP client, not by hand; speaks JSON-RPC on stdin/stdout. "
+                    "Configure it with VB_* variables in the client's env block or a .env file.",
+    )
 
     sp_init = subparsers.add_parser("init", help="Create a starter .env")
     sp_init.add_argument(
@@ -2758,6 +2678,10 @@ def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
     if args.command == "install-daemon":
         from virtuoso_bridge.daemon_setup import cli_install_daemon
         return cli_install_daemon(args.destination, args.python, args.scratch_root)
+    if args.command == "mcp":
+        from virtuoso_bridge.mcp_server import main as serve_mcp
+        serve_mcp()
+        return 0
     if args.command == "sos" and getattr(args, "json", False):
         import sys
         from contextlib import redirect_stdout

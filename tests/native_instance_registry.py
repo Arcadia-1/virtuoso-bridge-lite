@@ -408,8 +408,7 @@ sys.path.insert(0, sys.argv[1])
 os.environ['RB_TOKEN_PATH'] = sys.argv[2] + '/private/bridge_token'
 os.environ['RB_AUTO_PORT'] = '1'
 os.environ['RB_SCRATCH_ROOT'] = sys.argv[2] + '/registry'
-version = '27' if sys.version_info[0] == 2 else '3'
-path = sys.argv[1] + '/ramic_bridge_daemon_' + version + '.py'
+path = sys.argv[1] + '/ramic_bridge_daemon.py'
 sys.argv = [path, '127.0.0.1', '0']
 runpy.run_path(path, run_name='__main__')
 '''
@@ -451,8 +450,7 @@ ramic_registry.bind_instance = bind
 os.environ['RB_VIRTUOSO_PID'] = str(os.getpid())
 os.environ.pop('RB_VIRTUOSO_BOOT_ID', None)
 os.environ['RB_VIRTUOSO_WORK_DIR'] = '/synthetic/project'
-version = '27' if sys.version_info[0] == 2 else '3'
-sys.argv = [resources + '/ramic_bridge_daemon_' + version + '.py', '127.0.0.1', port]
+sys.argv = [resources + '/ramic_bridge_daemon.py', '127.0.0.1', port]
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
         process = self.spawn(source, self.directory, token_path, fixed, override)
@@ -602,8 +600,8 @@ if sys.version_info[0] == 2:
     import imp
     token_path = os.path.join(sys.argv[3], "py27_token")
     os.environ["RB_TOKEN_PATH"] = token_path
-    sys.argv = [os.path.join(sys.argv[1], "ramic_bridge_daemon_27.py"), "127.0.0.1", "1"]
-    daemon = imp.load_source("vb_daemon_27_nonascii", sys.argv[0])
+    sys.argv = [os.path.join(sys.argv[1], "ramic_bridge_daemon.py"), "127.0.0.1", "1"]
+    daemon = imp.load_source("vb_daemon_nonascii", sys.argv[0])
 
     class FakeConn(object):
         def __init__(self):

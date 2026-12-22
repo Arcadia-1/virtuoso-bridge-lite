@@ -21,7 +21,10 @@ from types import SimpleNamespace
 
 def _worker(root, compact):
     sys.path[:0] = [str(root / "src"), str(root)]
-    import mcp_server as mcp
+    try:
+        from virtuoso_bridge import mcp_server as mcp
+    except ImportError:  # a baseline from before the adapter moved into the package
+        import mcp_server as mcp
     from virtuoso_bridge.virtuoso.maestro.reader.runs import read_results
 
     text = json.load(sys.stdin)["csv"]

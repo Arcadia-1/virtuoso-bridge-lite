@@ -3,27 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-import math
 import shlex
 
 from .environment import resolve_soscmd, sos_runner
 from .workarea import _is_calibre_target
 from .cellview import (
-    SOSCellViewState, SOSCellViewTarget, _absolute_path, _decode, _precondition,
+    SOSCellViewState, _absolute_path, _decode, _named_target, _precondition,
     _skill, _target_precondition, _text, _verified, operate_cellview,
 )
 
 
-def _target(lib, cell, view, timeout):
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("timeout must be finite and positive.")
-    return SOSCellViewTarget(*(_text(value, label) for value, label in (
-        (lib, "lib"), (cell, "cell"), (view, "view"),
-    )))
-
-
 def diagnose_cellview(owner, lib, cell, view, *, timeout=60, soscmd=None) -> dict:
-    target = _target(lib, cell, view, timeout)
+    target = _named_target(lib, cell, view, timeout)
     checks = []
     result = None
     executable = None
@@ -73,7 +64,7 @@ def diagnose_cellview(owner, lib, cell, view, *, timeout=60, soscmd=None) -> dic
 
 def validate_receipt(lib, cell, view, receipt: dict, timeout=60):
     """Validate evidence before connecting, including when CIW is unavailable."""
-    target = _target(lib, cell, view, timeout)
+    target = _named_target(lib, cell, view, timeout)
     if not isinstance(receipt, dict):
         raise ValueError("receipt must be a prior SOS result object.")
     if isinstance(receipt.get("sos"), dict):

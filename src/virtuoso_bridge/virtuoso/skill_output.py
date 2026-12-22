@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 
+def decode_skill_output(raw: str | None) -> str:
+    """Return the text of a printed SKILL string; other values stay as printed."""
+    text = (raw or "").strip()
+    if _is_single_complete_skill_string(text):
+        return _unescape_skill_string(text[1:-1])
+    return text
+
+
 def parse_skill_str_list(raw: str) -> list[str]:
     """Parse SKILL string values from a list or bare top-level strings."""
     text = (raw or "").strip()

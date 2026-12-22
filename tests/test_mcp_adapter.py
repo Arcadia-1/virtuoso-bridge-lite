@@ -16,7 +16,7 @@ from virtuoso_bridge.models import ExecutionStatus, SimulationResult, VirtuosoRe
 from virtuoso_bridge.virtuoso.requests import RequestRecoveryError
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('vb_mcp_test', ROOT / 'mcp_server.py')
+spec = importlib.util.spec_from_file_location('vb_mcp_test', ROOT / 'src' / 'virtuoso_bridge' / 'mcp_server.py')
 mcp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mcp)
 
@@ -432,14 +432,29 @@ def test_parallel_run_exposes_success_image_and_failed_run(monkeypatch, tmp_path
     assert any(item['type'] == 'image' for item in response['content'])
 
 
-def wire(requests):
+CLI = [sys.executable, '-c', 'import sys; from virtuoso_bridge.cli import main; sys.exit(main())', 'mcp']
+CHECKOUT_SCRIPT = [sys.executable, str(ROOT / 'mcp_server.py')]
+
+
+def wire(requests, command=CLI):
     env = dict(__import__('os').environ)
     env['PYTHONPATH'] = str(ROOT / 'src')
-    result = subprocess.run([sys.executable, str(ROOT / 'mcp_server.py')],
+    result = subprocess.run(command,
         input=''.join(json.dumps(r) + '\n' for r in requests),
         capture_output=True, text=True, timeout=20, cwd=ROOT, env=env)
     assert result.returncode == 0, result.stderr
     return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+def test_checkout_script_still_serves_existing_client_configurations():
+    request = [{'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list', 'params': {}}]
+    assert wire(request, CHECKOUT_SCRIPT) == wire(request, CLI)
+
+
+def test_server_reports_the_package_version():
+    from virtuoso_bridge import __version__
+    (response,) = wire([{'jsonrpc': '2.0', 'id': 1, 'method': 'server/discover', 'params': {}}])
+    assert response['result']['_meta'][mcp.META_SERVER]['version'] == __version__
 
 
 def test_discovery_and_tools_validate_against_official_schema():
@@ -511,7 +526,7 @@ def test_adapter_has_no_followup_feature_dependencies():
     names = {t['name'] for t in mcp._tool_defs()}
     assert not names & {'search', 'search_status', 'update_search', 'signoff', 'log_note'}
     assert {'search_docs', 'read_waveform'} <= names
-    source = (ROOT / 'mcp_server.py').read_text(encoding='utf-8')
+    source = (ROOT / 'src' / 'virtuoso_bridge' / 'mcp_server.py').read_text(encoding='utf-8')
     assert 'unified_search' not in source
     assert 'parsers_fast' not in source
 
@@ -675,7 +690,7 @@ def test_lookup_skill_uses_docs_client_without_poisoning_client(monkeypatch):
     monkeypatch.setattr(mcp, '_docs_client', lambda: SimpleNamespace(find_skill=find, close=close))
     resp = mcp.dispatch_tool('lookup_skill', {'query': 'dbOpen'}, {})
     assert not resp.get('isError')
-    find.assert_called_once_with('dbOpen')
+    find.assert_called_once_with('dbOpen', missing_ok=False)
     close.assert_called_once_with()
     assert mcp._CLIENT['obj'] is None
 

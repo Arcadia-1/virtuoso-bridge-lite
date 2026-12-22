@@ -38,18 +38,6 @@ def _xdg_base(name: str, fallback: Path) -> Path:
     return Path(raw).expanduser() if raw else fallback
 
 
-def config_dir() -> Path:
-    if (path := _env_path("VB_CONFIG_DIR")) is not None:
-        return path
-    if (path := _home_path("config")) is not None:
-        return path
-    if os.name == "nt":
-        return _windows_base("APPDATA", Path.home() / "AppData" / "Roaming") / _APP_NAME
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / _APP_NAME
-    return _xdg_base("XDG_CONFIG_HOME", Path.home() / ".config") / _APP_NAME
-
-
 def state_dir() -> Path:
     if (path := _env_path("VB_STATE_DIR")) is not None:
         return path

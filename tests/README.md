@@ -81,7 +81,7 @@ and runs both worker versions; account/root prerequisites are not simulated.
 | Default single-session compatibility | `test_discovery_compatibility.py` and legacy request tests; live fixed-port connection, restart and pre-discovery upgrade |
 | GUI/daemon/deployment host separation | `test_remote_host_roles.py`: distinct host runners/interpreters, bundle visibility, discovery/restart routing and native GUI process identity; separate physical hosts need site acceptance |
 
-Linux CI runs Python 3.9 and 3.13 on Ubuntu 24.04; the latter also builds pinned
+Linux CI runs Python 3.9, 3.13 and 3.14 on Ubuntu 24.04; the 3.13 job also builds pinned
 CPython 2.7.18 for worker checks. The runner version is explicit so a rolling
 `ubuntu-latest` migration cannot silently change that legacy build's toolchain.
 Obtain green upstream PR checks before merge; fork runs can use different runner
@@ -149,6 +149,9 @@ selection prompt. Xvfb and a usable schematic editor license are required.
 VB_RUN_WINDOW_LIFECYCLE_TESTS=1 VB_TEST_VIRTUOSO=/path/to/virtuoso \
 uv run --extra dev pytest tests/test_window_lifecycle_live.py -v
 ```
+
+`VB_TEST_WORKER_PYTHON=/usr/bin/python2.7` runs the daemon of these fixtures on
+Python 2.7; run the lifecycle suite both ways after changing the daemon.
 
 The lifecycle suite also exercises CLI restart/reconnect with two CIWs in one
 working directory and a shared registry. Set

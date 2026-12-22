@@ -20,7 +20,7 @@ from virtuoso_bridge.virtuoso.maestro.reader.state import (
     get_session_state,
     list_session_states,
 )
-from virtuoso_bridge.virtuoso.x11 import _detect_remote_python
+from virtuoso_bridge.virtuoso.x11 import _detect_remote_python, _run as _x11_run
 
 logger = logging.getLogger(__name__)
 
@@ -28,34 +28,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # X11 key sending (for dismissing dialogs that block SKILL)
 # ---------------------------------------------------------------------------
-
-def _x11_run(runner, cmd: str, timeout: int = 5):
-    """Run a shell command via SSH if *runner* is given, else locally.
-
-    Returned object exposes ``.returncode`` / ``.stdout`` / ``.stderr``
-    in both branches so callers can be agnostic.
-    """
-    if runner is not None:
-        return runner.run_command(cmd, timeout=timeout)
-    import subprocess
-    from types import SimpleNamespace
-    try:
-        r = subprocess.run(
-            ["sh", "-c", cmd],
-            capture_output=True, text=True, timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return SimpleNamespace(returncode=124, stdout="", stderr="timeout")
-    except FileNotFoundError:
-        # No /bin/sh — Windows local mode for example.  X11 isn't usable
-        # anyway in that environment; surface a no-op rather than crash.
-        return SimpleNamespace(returncode=127, stdout="", stderr="no shell")
-    return SimpleNamespace(
-        returncode=r.returncode,
-        stdout=r.stdout or "",
-        stderr=r.stderr or "",
-    )
-
 
 def _resolve_connected_pid(client: VirtuosoClient, *, timeout: float = 5) -> int | None:
     """Resolve the verified connected CIW PID from ``client.dialogs``, else ``None``."""
@@ -182,11 +154,6 @@ def _send_x11_events(runner, events: list[tuple[int, int]], *, pid: int | None =
     script = _build_x11_key_script(events)
     cmd = f"DISPLAY={shlex.quote(display)} {shlex.quote(py)} -c {shlex.quote(script)}"
     _x11_run(runner, cmd, timeout=5)
-
-
-def _send_x11_key(runner, keysym: int, *, pid: int | None = None) -> None:
-    """Send a single keypress to the verified Virtuoso X11 display."""
-    _send_x11_events(runner, [(keysym, 1), (keysym, 0)], pid=pid)
 
 
 def _send_x11_alt_n(runner, *, pid: int | None = None) -> None:

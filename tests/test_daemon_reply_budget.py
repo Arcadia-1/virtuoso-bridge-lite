@@ -22,7 +22,7 @@ _RESOURCES = (
 )
 
 
-def _import_daemon(monkeypatch, tmp_path, filename):
+def _import_daemon(monkeypatch, tmp_path):
     fcntl_stub = types.SimpleNamespace(
         fcntl=lambda *args, **kwargs: 0, F_GETFL=3, F_SETFL=4
     )
@@ -41,12 +41,9 @@ def _import_daemon(monkeypatch, tmp_path, filename):
     monkeypatch.setattr(sys, "argv", ["daemon", "127.0.0.1", "1"])
 
     name = "vb_reply_budget_" + uuid.uuid4().hex
-    spec = importlib.util.spec_from_file_location(name, str(_RESOURCES / filename))
+    spec = importlib.util.spec_from_file_location(name, str(_RESOURCES / "ramic_bridge_daemon.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if filename == "ramic_bridge_daemon_27.py":
-        module.unicode = type("_Python2Unicode", (str,), {})
-        module.basestring = (str, bytes)
     return module
 
 
@@ -79,24 +76,15 @@ class _SlowAuthErrorConnection:
         self.closed = True
 
 
-@pytest.mark.parametrize(
-    ("filename", "wire_encoding"),
-    [
-        ("ramic_bridge_daemon_3.py", "bytes"),
-        ("ramic_bridge_daemon_27.py", "text"),
-    ],
-)
 def test_auth_error_reply_replaces_remaining_request_read_timeout(
-    monkeypatch, tmp_path, filename, wire_encoding
+    monkeypatch, tmp_path
 ):
-    module = _import_daemon(monkeypatch, tmp_path, filename)
+    module = _import_daemon(monkeypatch, tmp_path)
     clock = [0.0]
     module.time = types.SimpleNamespace(
         monotonic=lambda: clock[0], time=lambda: clock[0]
     )
-    payload = json.dumps({"proto": 1, "skill": "1+1", "timeout": 1})
-    if wire_encoding == "bytes":
-        payload = payload.encode("utf-8")
+    payload = json.dumps({"proto": 1, "skill": "1+1", "timeout": 1}).encode("utf-8")
     connection = _SlowAuthErrorConnection(payload, clock)
 
     module.handle_external_connection(connection, ("local", 0))
@@ -106,5 +94,5 @@ def test_auth_error_reply_replaces_remaining_request_read_timeout(
     assert connection.sent
     write_timeout, response = connection.sent[0]
     assert write_timeout == module._RESPONSE_WRITE_TIMEOUT == 5.0
-    assert response.startswith(b"\x15AuthError" if wire_encoding == "bytes" else "\x15AuthError")
+    assert response.startswith(b"\x15AuthError")
     assert connection.closed

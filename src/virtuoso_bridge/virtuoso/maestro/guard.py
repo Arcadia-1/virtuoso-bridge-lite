@@ -62,9 +62,9 @@ def guard_level() -> str:
 
 def _host_shell(client, cmd: str, timeout: int = 15) -> str:
     """Run *cmd* on the Virtuoso GUI host (a local subprocess when there is no runner)."""
-    from virtuoso_bridge.virtuoso.maestro.lifecycle import _x11_run
+    from virtuoso_bridge.virtuoso.x11 import _run
     runner = getattr(client, "gui_runner", None) or getattr(client, "ssh_runner", None)
-    return _x11_run(runner, cmd, timeout=timeout).stdout or ""
+    return _run(runner, cmd, timeout=timeout).stdout or ""
 
 
 def runs_in_progress(client) -> list[str]:
