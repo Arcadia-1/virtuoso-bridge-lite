@@ -542,7 +542,6 @@ client.maestro.save_setup(lib=lib, cell=cell, session=session)
 # timeout is one end-to-end budget for request acceptance and completion.
 history, status = client.maestro.run_and_wait(
     session=session, timeout=300)
-history = history.strip('"')
 
 # 4. Consume exactly the run that just completed.
 results = client.maestro.read_results(
@@ -562,7 +561,7 @@ new automation should use `run_and_wait()`.
 - `examples/01_virtuoso/maestro/02_snapshot_with_metrics.py` — snapshot the focused maestro to a timestamped directory
 - `examples/01_virtuoso/maestro/03_bg_open_read_close_maestro.py` — background open → read config → close
 - `examples/01_virtuoso/maestro/04_gui_open_snapshot_close.py` — GUI open → snapshot → close (full lifecycle)
-- `examples/01_virtuoso/maestro/05_gui_session_lifecycle.py` — GUI session lifecycle integration test
+- `examples/01_virtuoso/maestro/05_gui_session_lifecycle.py` — open, reuse, save and close a GUI session
 - `examples/01_virtuoso/maestro/06a_rc_create.py` — create RC schematic + Maestro setup (auto-timestamped cell)
 - `examples/01_virtuoso/maestro/06b_rc_simulate_and_read.py` — run simulation in GUI mode, read results, export waveforms
 

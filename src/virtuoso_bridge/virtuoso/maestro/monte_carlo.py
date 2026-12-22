@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -10,6 +11,7 @@ from virtuoso_bridge.virtuoso.maestro.history import (
     MaestroHistoryLockResult,
     lock_history,
 )
+from virtuoso_bridge.virtuoso.maestro.lifecycle import SAVED_TITLE_WAIT
 from virtuoso_bridge.virtuoso.maestro.reader.state import (
     MaestroSessionState,
     list_session_states,
@@ -461,13 +463,19 @@ def get_monte_carlo_config(
 def _mutable_session_state(
     client: "VirtuosoClient", session: str, *, timeout: float,
 ) -> MaestroSessionState:
-    states = list_session_states(client, timeout=timeout)
-    matches = [state for state in states if state.session == session]
-    if len(matches) != 1:
-        raise MaestroMonteCarloError(
-            f"Session {session!r} must map to exactly one Maestro window before MC changes."
-        )
-    state = matches[0]
+    deadline = time.monotonic() + min(timeout, SAVED_TITLE_WAIT)
+    while True:
+        states = list_session_states(client, timeout=timeout)
+        matches = [state for state in states if state.session == session]
+        if len(matches) != 1:
+            raise MaestroMonteCarloError(
+                f"Session {session!r} must map to exactly one Maestro window before MC changes."
+            )
+        state = matches[0]
+        # A save made just before this call shows in the title a moment later.
+        if state.unsaved is not True or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
     if state.context != "gui":
         raise MaestroMonteCarloError(f"Session {session!r} is not a Maestro GUI session.")
     if state.access != "editing":
@@ -702,7 +710,7 @@ def run_monte_carlo_and_wait(
             f"Session {session!r} is in run mode {mode!r}, not {MC_RUN_MODE!r}."
         )
     try:
-        raw_history, status = run_and_wait(
+        history, status = run_and_wait(
             client, session=session, run_mode=MC_RUN_MODE, timeout=timeout,
         )
     except Exception as exc:
@@ -712,7 +720,6 @@ def run_monte_carlo_and_wait(
                 "may have started. Inspect histories before deciding whether to run again."
             ) from exc
         raise
-    history = raw_history.strip().strip('"')
     if not history:
         raise MaestroMonteCarloError("Monte Carlo run returned an empty history name.")
     lock = None

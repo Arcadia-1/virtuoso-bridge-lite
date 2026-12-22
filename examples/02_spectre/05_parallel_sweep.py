@@ -33,6 +33,7 @@ import matplotlib.pyplot as plt
 
 matplotlib.use("Agg")
 
+from _result_io import use_pdk_models
 from virtuoso_bridge.models import SimulationResult
 from virtuoso_bridge.spectre.runner import SpectreSimulator, spectre_mode_args
 
@@ -141,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    base_text = BASE_NETLIST.read_text(encoding="utf-8")
+    base_text = use_pdk_models(BASE_NETLIST.read_text(encoding="utf-8"))
 
     sweep_dir = OUT_DIR / "sweep_netlists"
     sweep_dir.mkdir(parents=True, exist_ok=True)

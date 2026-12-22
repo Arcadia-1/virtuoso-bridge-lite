@@ -10,10 +10,9 @@ Use case — *"why won't this view open?"*:
   filesystem** is more authoritative.
 
 What this script does:
-  1. SSH ``find`` for every ``.cdslck`` file under the library root
-     (``<lib readPath>``).
-  2. For each, read the contents (``cat``) — Cadence writes a one-line
-     ``owner@host:pid:start_time`` record.
+  1. ``find`` every ``*.cdslck`` file (``sch.oa.cdslck``, ...) under the
+     library root (``<lib readPath>``), over SSH or on this machine.
+  2. Read the login, host and process ID recorded in each.
   3. Print a table of (cellview, owner, host, pid, age).
 
 What it does **not** do:
@@ -33,6 +32,9 @@ already is if Virtuoso opens it).
 from __future__ import annotations
 
 import argparse
+import re
+import shlex
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -53,29 +55,33 @@ def _resolve_lib_path(client: VirtuosoClient, lib: str) -> str:
     return out
 
 
+def _shell(client: VirtuosoClient, command: str) -> str:
+    """stdout of *command* on the Virtuoso host (this machine in local mode)."""
+    if client.ssh_runner is None:
+        return subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True,
+                              timeout=60).stdout.strip()
+    return (client.ssh_runner.run_command(command).stdout or "").strip()
+
+
 def _find_locks(client: VirtuosoClient, lib_path: str) -> list[str]:
-    """Run ``find`` on the remote; return absolute paths to every .cdslck."""
-    r = client.execute_skill(
-        f'system("find {lib_path} -name \\".cdslck\\" -print")', timeout=60
-    )
-    if r.errors:
-        raise RuntimeError(f"find failed on remote: {r.errors[0]}")
-    # SKILL system() returns nil/t (success/failure indicator), not stdout.
-    # Run it via the remote shell directly so we get stdout.
-    cmd = client.ssh_runner.run_command(f"find {lib_path} -name '.cdslck' -print 2>/dev/null")
-    return [line.strip() for line in (cmd.stdout or "").splitlines() if line.strip()]
+    """Return absolute paths to every .cdslck below *lib_path*."""
+    found = _shell(client, f"find {shlex.quote(lib_path)} -name '*.cdslck' -print 2>/dev/null")
+    return [line.strip() for line in found.splitlines() if line.strip()]
 
 
 def _read_lock(client: VirtuosoClient, path: str) -> str:
-    cmd = client.ssh_runner.run_command(f"cat {path} 2>/dev/null")
-    return (cmd.stdout or "").strip()
+    """``user@host:pid`` from the lock's ``LoginName``/``HostName``/... lines."""
+    text = _shell(client, f"cat {shlex.quote(path)} 2>/dev/null")
+    fields = dict(re.findall(r"(?m)^(LoginName|HostName|ProcessIdentifier)\s+(\S+)", text))
+    if len(fields) < 3:
+        return text.splitlines()[0] if text else ""
+    return f"{fields['LoginName']}@{fields['HostName']}:{fields['ProcessIdentifier']}"
 
 
 def _stat_age(client: VirtuosoClient, path: str) -> float | None:
     """Return the lock file's age in seconds, or None if stat fails."""
-    cmd = client.ssh_runner.run_command(f"stat -c %Y {path} 2>/dev/null")
     try:
-        mtime = int((cmd.stdout or "").strip())
+        mtime = int(_shell(client, f"stat -c %Y {shlex.quote(path)} 2>/dev/null"))
         return time.time() - mtime
     except (TypeError, ValueError):
         return None

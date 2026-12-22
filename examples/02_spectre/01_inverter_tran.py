@@ -39,7 +39,13 @@ import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 
-from _result_io import print_result_counts, print_timing_summary, save_summary_json, save_waveforms_csv
+from _result_io import (
+    print_result_counts,
+    print_timing_summary,
+    save_summary_json,
+    save_waveforms_csv,
+    use_pdk_models,
+)
 from virtuoso_bridge.spectre.runner import SpectreSimulator, spectre_mode_args
 
 matplotlib.use("Agg")
@@ -111,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     WORK_DIR.mkdir(parents=True, exist_ok=True)
+    RUN_NETLIST.write_text(use_pdk_models(NETLIST.read_text(encoding="utf-8")), encoding="utf-8")
 
     spectre_cmd = os.getenv("SPECTRE_CMD", "spectre")
     print(f"[Run] Running Spectre remotely in mode '{mode}' (reads VB_REMOTE_HOST from .env) ...")
@@ -121,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         output_format="psfascii",
     )
 
-    result = sim.run_simulation(NETLIST, {})
+    result = sim.run_simulation(RUN_NETLIST, {})
 
     print(f"[Status] {result.status.value}")
     print_result_counts(result)
@@ -155,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
         SUMMARY_PATH,
         extra={
             "mode": mode,
-            "netlist": str(NETLIST),
+            "netlist": str(RUN_NETLIST),
         },
     )
     print(f"\n[Summary] {SUMMARY_PATH}")

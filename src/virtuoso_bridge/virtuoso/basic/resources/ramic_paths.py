@@ -54,7 +54,10 @@ def private_directory(path, create=False):
             sticky_root = ancestor.st_uid == 0 and ancestor.st_mode & stat.S_ISVTX
             if (ancestor.st_uid not in (0, os.geteuid())
                     or (ancestor.st_mode & 0o022 and not sticky_root)):
-                raise ValueError("Unsafe directory ancestor: " + path)
+                raise ValueError(
+                    "Unsafe directory ancestor /%s (mode %o) of %s: it must belong to you or root "
+                    "and not be writable by the group or others; try chmod go-w"
+                    % ("/".join(parts[:index]), stat.S_IMODE(ancestor.st_mode), path))
             child = _open_child(fd, part, create)
             os.close(fd)
             fd = child

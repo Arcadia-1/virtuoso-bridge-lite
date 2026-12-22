@@ -8,7 +8,8 @@ processes that left files behind).
 ## `sniff_cdslck.py`
 
 Walks an OA library tree on the remote, finds every Cadence
-``.cdslck`` lock file, prints owner + age.  More authoritative than
+``*.cdslck`` lock file, prints owner + age (over SSH, or on this machine
+in local mode).  More authoritative than
 ``maeGetSessions`` for "why is this view stuck" questions.
 
 ```bash

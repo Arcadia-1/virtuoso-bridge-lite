@@ -7,10 +7,12 @@ They return the raw SKILL output string.
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import shlex
 import shutil
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -19,7 +21,9 @@ from virtuoso_bridge import VirtuosoClient
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
 from virtuoso_bridge.virtuoso.dialogs import DialogBlockedError
 from virtuoso_bridge.virtuoso.requests import RequestRecoveryError
-from virtuoso_bridge.virtuoso.ops import escape_skill_string
+from virtuoso_bridge.virtuoso.basic.composition import reported_nil_skill
+from virtuoso_bridge.virtuoso.ops import escape_skill_string, require_view_skill
+from virtuoso_bridge.virtuoso.skill_output import decode_skill_output
 
 
 logger = logging.getLogger(__name__)
@@ -48,6 +52,17 @@ def _q(client: VirtuosoClient, expr: str, timeout: float | None = None) -> str:
         error.result = r
         raise error
     return r.output or ""
+
+
+def _change(client: VirtuosoClient, call: str) -> str:
+    """Run a ``mae*`` call that answers nil when it changed nothing."""
+    return _q(client, reported_nil_skill(call))
+
+
+def _value(raw: str) -> str | None:
+    """The text of a SKILL string result; None for nil."""
+    text = (raw or "").strip()
+    return None if text in ("", "nil") else str(decode_skill_output(text))
 
 
 def _simulation_failure(client, exc: Exception, *, timeout: float, **context) -> VirtuosoResult:
@@ -117,7 +132,7 @@ def create_test(client: VirtuosoClient, test: str, *,
                 simulator: str = "spectre", session: str = "") -> str:
     """maeCreateTest — create a new test."""
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeCreateTest("{escape_skill_string(test)}" '
         f'?lib "{escape_skill_string(lib)}" ?cell "{escape_skill_string(cell)}" '
         f'?view "{escape_skill_string(view)}" '
@@ -129,7 +144,7 @@ def set_design(client: VirtuosoClient, test: str, *,
                session: str = "") -> str:
     """maeSetDesign — change the DUT for an existing test."""
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeSetDesign("{escape_skill_string(test)}" "{escape_skill_string(lib)}" '
         f'"{escape_skill_string(cell)}" "{escape_skill_string(view)}"{s})')
 
@@ -165,10 +180,10 @@ def set_analysis(client: VirtuosoClient, test: str, analysis: str, *,
     call = f'maeSetAnalysis("{etest}" "{eanalysis}" ?enable {en}{opts}{s})'
     fields = [f"{analysis}_{name}" for name in _option_names(options)]
     if not fields:
-        return _q(client, call)
+        return _change(client, call)
     keys = " ".join(f'"{escape_skill_string(f)}"' for f in fields)
     return _q(client, (
-        f"let((vbR vbS vbT vbK) vbR = {call} "
+        f"let((vbR vbS vbT vbK) vbR = {reported_nil_skill(call)} "
         f'errset(progn(vbS = asiGetSession(maeGetTestSession("{etest}"{s})) '
         f"vbT = vbS->data['expressionTable] "
         f"when(tablep(vbT) "
@@ -249,7 +264,7 @@ def add_output(client: VirtuosoClient, name: str, test: str, *,
         parts += f' ?signalName "{escape_skill_string(signal_name)}"'
     if expr:
         parts += f' ?expr "{escape_skill_string(expr)}"'
-    parts += f'{s})'
+    parts = reported_nil_skill(parts + f'{s})')
     if replace:
         parts = (
             f'progn(errset(maeDeleteOutput("{escape_skill_string(name)}" '
@@ -268,7 +283,7 @@ def set_spec(client: VirtuosoClient, name: str, test: str, *,
     if gt:
         parts += f' ?gt "{escape_skill_string(gt)}"'
     parts += f'{s})'
-    return _q(client, parts)
+    return _change(client, parts)
 
 
 # ---------------------------------------------------------------------------
@@ -304,13 +319,13 @@ def set_var(client: VirtuosoClient, name: str, value: str, *,
     if type_value:
         parts += f" ?typeValue '{type_value}"
     parts += f'{s})'
-    return _q(client, parts)
+    return _change(client, parts)
 
 
-def get_var(client: VirtuosoClient, name: str, *, session: str = "") -> str:
-    """maeGetVar — get the value of a design variable."""
+def get_var(client: VirtuosoClient, name: str, *, session: str = "") -> str | None:
+    """maeGetVar — the value of a design variable, None when it is not set."""
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client, f'maeGetVar("{escape_skill_string(name)}"{s})')
+    return _value(_q(client, f'maeGetVar("{escape_skill_string(name)}"{s})'))
 
 
 def delete_var(client: VirtuosoClient, name: str, *,
@@ -341,8 +356,11 @@ def delete_var(client: VirtuosoClient, name: str, *,
 
 def get_parameter(client: VirtuosoClient, name: str, *,
                   type_name: str = "", type_value: str = "",
-                  session: str = "") -> str:
-    """maeGetParameter — get value of a parameter for a test or corner."""
+                  session: str = "") -> str | None:
+    """maeGetParameter — the value of a parameter, None when it is not set.
+
+    *name* has the form ``library/cell/view/instance/parameter``.
+    """
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
     parts = f'maeGetParameter("{escape_skill_string(name)}"'
     if type_name:
@@ -350,17 +368,21 @@ def get_parameter(client: VirtuosoClient, name: str, *,
     if type_value:
         parts += f' ?typeValue `{type_value}'
     parts += f'{s})'
-    return _q(client, parts)
+    return _value(_q(client, parts))
 
 
 def set_parameter(client: VirtuosoClient, name: str, value: str, *,
                   type_name: str = "", type_value: str = "",
                   session: str = "") -> str:
-    """maeSetParameter — add or update a parameter at global or corner level.
+    """maeSetParameter — add or update a device parameter for the whole setup
+    or for corners. A design variable is set with :func:`set_var` instead.
 
-    For global:  set_parameter(client, "cload", "1p")
-    For corner:  set_parameter(client, "cload", "1p 2p",
-                               type_name="corner", type_value='("myCorner")')
+    *name* is ``library/cell/view/instance/parameter``; instances of a
+    hierarchical path are separated by further slashes::
+
+        set_parameter(client, "myLib/tb/schematic/R0/r", "1k")
+        set_parameter(client, "myLib/tb/schematic/R0/r", "1k 2k",
+                      type_name="corner", type_value='("myCorner")')
     """
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
     parts = (
@@ -372,7 +394,7 @@ def set_parameter(client: VirtuosoClient, name: str, value: str, *,
     if type_value:
         parts += f' ?typeValue `{type_value}'
     parts += f'{s})'
-    return _q(client, parts)
+    return _change(client, parts)
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +409,7 @@ def set_env_option(client: VirtuosoClient, test: str, options: str, *,
       '(("modelFiles" (("/path/model.scs" "tt"))))'
     """
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeSetEnvOption("{escape_skill_string(test)}" ?options `{options}{s})')
 
 
@@ -399,7 +421,7 @@ def set_sim_option(client: VirtuosoClient, test: str, options: str, *,
       '(("temp" "85") ("reltol" "1e-5"))'
     """
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeSetSimOption("{escape_skill_string(test)}" ?options `{options}{s})')
 
 
@@ -415,7 +437,7 @@ def set_corner(client: VirtuosoClient, name: str, *,
     """
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
     dt = f' ?disableTests `{disable_tests}' if disable_tests else ""
-    return _q(client, f'maeSetCorner("{escape_skill_string(name)}"{dt}{s})')
+    return _change(client, f'maeSetCorner("{escape_skill_string(name)}"{dt}{s})')
 
 
 def setup_corner(client: VirtuosoClient, name: str, *,
@@ -458,7 +480,7 @@ def setup_corner(client: VirtuosoClient, name: str, *,
     # Set corner-specific variables
     if variables:
         for var_name, var_value in variables.items():
-            _q(client,
+            _change(client,
                f'maeSetVar("{escape_skill_string(var_name)}" '
                f'"{escape_skill_string(var_value)}" '
                f'?typeName "corner" ?typeValue \'("{ename}"){s})')
@@ -488,7 +510,7 @@ def load_corners(client: VirtuosoClient, filepath: str, *,
                  sections: str = "corners",
                  operation: str = "overwrite") -> str:
     """maeLoadCorners — load corners from a CSV file."""
-    return _q(client,
+    return _change(client,
         f'maeLoadCorners("{escape_skill_string(filepath)}" '
         f'?sections "{escape_skill_string(sections)}" '
         f'?operation "{escape_skill_string(operation)}")')
@@ -505,7 +527,7 @@ def set_current_run_mode(client: VirtuosoClient, run_mode: str, *,
     run_mode: e.g. "Single Run, Sweeps and Corners"
     """
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeSetCurrentRunMode(?runMode "{escape_skill_string(run_mode)}"{s})')
 
 
@@ -513,7 +535,7 @@ def set_job_control_mode(client: VirtuosoClient, mode: str, *,
                          session: str = "") -> str:
     """maeSetJobControlMode — set job control mode (e.g. "Local", "LSCS")."""
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client, f'maeSetJobControlMode("{escape_skill_string(mode)}"{s})')
+    return _change(client, f'maeSetJobControlMode("{escape_skill_string(mode)}"{s})')
 
 
 def set_job_policy(client: VirtuosoClient, policy, *,
@@ -527,7 +549,7 @@ def set_job_policy(client: VirtuosoClient, policy, *,
     if job_type:
         parts += f' ?jobType "{escape_skill_string(job_type)}"'
     parts += f'{s})'
-    return _q(client, parts)
+    return _change(client, parts)
 
 
 def _without_history_name_form(call: str) -> str:
@@ -578,7 +600,7 @@ def run_simulation(client: VirtuosoClient, *, session: str = "",
     budget = timeout if timeout is not None else getattr(client, "_timeout", 30)
     deadline = time.monotonic() + budget
     try:
-        return _q(client, _without_history_name_form(parts), timeout=timeout)
+        return _strip_skill_atom(_q(client, _without_history_name_form(parts), timeout=timeout))
     except Exception as exc:
         result = _simulation_failure(
             client, exc, timeout=deadline - time.monotonic(),
@@ -617,6 +639,60 @@ _UNGUARDED_PROBE_INTERVAL = 30.0
 
 def _dialog_titles(report) -> tuple[str, ...]:
     return tuple(sorted(str(d.get("title") or d.get("window_id") or "") for d in report.dialogs))
+
+
+# Dialogs that ask something ("ADE Assembler Message 1610") never go away by
+# themselves; a progress box can stay for as long as a large netlist takes.
+_ADE_QUESTION_RE = re.compile(r"^ADE (?:Assembler|Explorer) (?:Message|Question)\b", re.IGNORECASE)
+_START_PROBE_INTERVAL = 5.0
+_START_BLOCKED_LIMIT = 60.0
+
+
+def _start_watching_dialogs(start, dialogs, *, session: str, marker: str) -> str:
+    """Run *start* and stop waiting for it once a dialog holds the CIW.
+
+    Maestro accepts a run only after the dialogs it raises are answered, so the
+    request itself would wait for its whole timeout. The request is left alone:
+    the answer given in Virtuoso still decides whether the run starts.
+    """
+    outcome: queue.SimpleQueue = queue.SimpleQueue()
+
+    def work() -> None:
+        try:
+            outcome.put((start(), None))
+        except BaseException as exc:
+            outcome.put((None, exc))
+
+    threading.Thread(target=work, name="vb-maestro-start", daemon=True).start()
+    blocked: tuple[str, ...] | None = None
+    since = 0.0
+    while True:
+        try:
+            history, error = outcome.get(timeout=_START_PROBE_INTERVAL)
+        except queue.Empty:
+            pass
+        else:
+            if error is not None:
+                raise error
+            return history
+        report = dialogs.probe(timeout=10.0)
+        titles = _dialog_titles(report) if report is not None and report.status == "blocked" else None
+        now = time.monotonic()
+        if titles is None or titles != blocked:
+            blocked, since = titles, now
+            continue
+        if not (any(_ADE_QUESTION_RE.match(t) for t in titles) or now - since >= _START_BLOCKED_LIMIT):
+            continue
+        raise DialogBlockedError(VirtuosoResult(
+            status=ExecutionStatus.ERROR,
+            errors=["The simulation has not started: a dialog blocks the CIW "
+                    f"({', '.join(t for t in titles if t) or 'untitled'}). Answer it in Virtuoso; "
+                    "the answer decides whether this run starts, so check the histories before "
+                    "running again. No dialog was dismissed."],
+            metadata={"dialog_guard": report.model_dump(), "outcome": "unknown", "session": session,
+                      "phase": "simulation_start", "maestro_phase": "simulation_start",
+                      "completion_marker": marker, "simulation_start_sent": True},
+        ))
 
 
 def _wait_until_done(client: VirtuosoClient, marker: str,
@@ -742,8 +818,8 @@ def run_and_wait(client: VirtuosoClient, *, session: str = "",
     execute_skill, inspect dialogs, take screenshots, etc.
 
     ``timeout`` is an end-to-end budget covering the simulation-start request
-    and completion polling. Returns (history, status) — e.g.
-    ('"Interactive.3"', 'done').
+    and completion polling. Returns (history, status), e.g.
+    ``("Interactive.3", "done")``.
 
     "done" only means Maestro finished; points can still have failed (a
     Spectre crash, for instance). ``check=True`` reads every point's
@@ -756,7 +832,8 @@ def run_and_wait(client: VirtuosoClient, *, session: str = "",
     dialog guard; a dialog seen on two checks in a row (a modal ASSEMBLER
     question, say, which stops the completion callback) raises
     :class:`DialogBlockedError` carrying the history instead of waiting out
-    ``timeout``. Nothing is dismissed. ``dialog_check=False`` turns it off.
+    ``timeout``. The start request is watched too: ADE asks there about design
+    variables without a value, before a history exists. Nothing is dismissed. ``dialog_check=False`` turns it off.
     """
     deadline = time.monotonic() + timeout
 
@@ -816,10 +893,14 @@ procedure(_vb_sim_done_{nonce}(session runID)
         raise
     try:
         # Start once: missing acknowledgement must not trigger a second run.
-        history = run_simulation(client, session=session,
-                                 callback=f"_vb_sim_done_{nonce}",
-                                 run_mode=run_mode,
-                                 timeout=start_timeout)
+        def start() -> str:
+            return run_simulation(client, session=session,
+                                  callback=f"_vb_sim_done_{nonce}",
+                                  run_mode=run_mode, timeout=start_timeout)
+
+        watch = (dialog_check and hasattr(dialogs, "probe") and not dialogs.enabled)
+        history = _start_watching_dialogs(start, dialogs, session=session,
+                                          marker=marker) if watch else start()
     except Exception as exc:
         result = _simulation_failure(client, exc, timeout=deadline - time.monotonic(),
                                      completion_marker=marker, session=session,
@@ -827,8 +908,8 @@ procedure(_vb_sim_done_{nonce}(session runID)
         result.metadata.setdefault("simulation_start_sent", result.metadata.get("request_sent"))
         raise
 
-    history_name = _strip_skill_atom(history)
-    if not history_name or history_name == "nil":
+    history = _strip_skill_atom(history)
+    if not history or history == "nil":
         # Do not query the SKILL channel again: a user dialog may now block it.
         # Retain the callback marker so a late completion remains observable.
         message = (
@@ -858,7 +939,7 @@ procedure(_vb_sim_done_{nonce}(session runID)
         status = _wait_until_done(client, marker, timeout=remaining_timeout(),
                                   dialog_check=dialog_check)
     except DialogBlockedError as exc:
-        exc.result.metadata.update(history=history_name, session=session,
+        exc.result.metadata.update(history=history, session=session,
                                    phase="completion_wait", completion_marker=marker,
                                    simulation_start_sent=True)
         raise
@@ -869,13 +950,13 @@ procedure(_vb_sim_done_{nonce}(session runID)
         # not just the end-to-end TimeoutError.
         result = _simulation_failure(
             client, exc, timeout=deadline - time.monotonic(), session=session,
-            history=history_name, completion_marker=marker,
+            history=history, completion_marker=marker,
             phase="completion_wait", simulation_start_sent=True,
         )
         raise MaestroCompletionUnknown(result) from exc
-    _warn_runaway_logging_helpers(client, history_name)
+    _warn_runaway_logging_helpers(client, history)
     if check:
-        _check_run_points(client, history_name, session=session, lib=lib, cell=cell)
+        _check_run_points(client, history, session=session, lib=lib, cell=cell)
     return history, status
 
 
@@ -934,7 +1015,7 @@ def create_netlist_for_corner(client: VirtuosoClient, test: str,
     if unsaved_check_enabled(refuse_unsaved):
         refuse_unsaved_edits(client, what=f"netlist Maestro test {test} / {corner}")
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeCreateNetlistForCorner("{escape_skill_string(test)}" '
         f'"{escape_skill_string(corner)}" "{escape_skill_string(output_dir)}"{s})')
 
@@ -963,7 +1044,7 @@ def export_output_view(client: VirtuosoClient, filepath: str, *,
     Raises ``RuntimeError`` when no file was written.
     """
     return _q(client, _export_output_view_skill(
-        filepath, f'?view "{escape_skill_string(view)}"'))
+        filepath, f'?view "{escape_skill_string(view)}"')).strip('"')
 
 
 def copy_point_netlist(client: VirtuosoClient, source: str,
@@ -986,7 +1067,7 @@ def copy_point_netlist(client: VirtuosoClient, source: str,
 
 def write_script(client: VirtuosoClient, filepath: str) -> str:
     """maeWriteScript — export entire setup as reproducible SKILL script."""
-    return _q(client, f'maeWriteScript("{escape_skill_string(filepath)}")')
+    return _change(client, f'maeWriteScript("{escape_skill_string(filepath)}")')
 
 
 # ---------------------------------------------------------------------------
@@ -996,7 +1077,7 @@ def write_script(client: VirtuosoClient, filepath: str) -> str:
 def migrate_adel_to_maestro(client: VirtuosoClient, lib: str, cell: str,
                             state: str) -> str:
     """maeMigrateADELStateToMaestro — convert ADE L state to maestro view."""
-    return _q(client,
+    return _change(client,
         f'maeMigrateADELStateToMaestro("{escape_skill_string(lib)}" '
         f'"{escape_skill_string(cell)}" "{escape_skill_string(state)}")')
 
@@ -1005,7 +1086,7 @@ def migrate_adexl_to_maestro(client: VirtuosoClient, lib: str, cell: str,
                              view: str = "adexl", *,
                              maestro_view: str = "maestro") -> str:
     """maeMigrateADEXLToMaestro — convert ADE XL view to maestro view."""
-    return _q(client,
+    return _change(client,
         f'maeMigrateADEXLToMaestro("{escape_skill_string(lib)}" '
         f'"{escape_skill_string(cell)}" "{escape_skill_string(view)}" '
         f'?maestroView "{escape_skill_string(maestro_view)}")')
@@ -1019,7 +1100,7 @@ def save_setup(client: VirtuosoClient, lib: str, cell: str, *,
                session: str = "", view: str = "maestro") -> str:
     """maeSaveSetup — save the Maestro setup view *view* to disk."""
     s = f' ?session "{escape_skill_string(session)}"' if session else ""
-    return _q(client,
+    return _change(client,
         f'maeSaveSetup(?lib "{escape_skill_string(lib)}" '
         f'?cell "{escape_skill_string(cell)}" ?view "{escape_skill_string(view)}"{s})')
 
@@ -1045,6 +1126,7 @@ def open_maestro_gui_with_history(client: VirtuosoClient, lib: str, cell: str,
     """
     import re
 
+    _q(client, require_view_skill(lib, cell, view))
     # Auto-detect history name
     if not history:
         r = client.execute_skill('asiGetResultsDir(asiGetCurrentSession())')
@@ -1060,7 +1142,7 @@ def open_maestro_gui_with_history(client: VirtuosoClient, lib: str, cell: str,
     eview = escape_skill_string(view)
     _q(client, f'deOpenCellView("{elib}" "{ecell}" "{eview}" "maestro" nil "r")')
     _q(client, 'maeMakeEditable()')
-    _q(client, f'maeRestoreHistory("{ehistory}")')
+    _change(client, f'maeRestoreHistory("{ehistory}")')
     _q(client, f'maeSaveSetup(?lib "{elib}" ?cell "{ecell}" ?view "{eview}")')
 
     return history

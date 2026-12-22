@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.skill_text import without_nil_check
 from virtuoso_bridge.virtuoso.maestro import lifecycle, writer
 
 
@@ -16,7 +17,7 @@ class _Client:
         self.output = output
 
     def execute_skill(self, code, timeout=None, **kw):
-        self.calls.append(code)
+        self.calls.append(without_nil_check(code))
         return SimpleNamespace(output=self.output, errors=[], ok=True, metadata={})
 
 
@@ -56,7 +57,7 @@ def test_save_setup_names_the_view():
 def test_open_gui_with_history_uses_the_named_view():
     client = _Client(output="t")
     writer.open_maestro_gui_with_history(client, "L", "TB", history="Interactive.2", view="maestro_tran")
-    assert 'deOpenCellView("L" "TB" "maestro_tran" "maestro" nil "r")' in client.calls[0]
+    assert 'deOpenCellView("L" "TB" "maestro_tran" "maestro" nil "r")' in client.calls[1]
     assert 'maeSaveSetup(?lib "L" ?cell "TB" ?view "maestro_tran")' in client.calls[-1]
 
 

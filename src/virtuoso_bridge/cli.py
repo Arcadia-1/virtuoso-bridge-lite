@@ -271,8 +271,8 @@ def _start_one_profile(profile: str | None, selected_port: int | None = None, *,
             ssh.warm()
         except Exception as exc:
             from virtuoso_bridge.instance_discovery import InstanceConnectionError, InstanceSelectionError
-            from virtuoso_bridge.transport.tunnel import RetainedTunnelStateError
-            if isinstance(exc, (InstanceSelectionError, InstanceConnectionError)):
+            from virtuoso_bridge.transport.tunnel import RetainedTunnelStateError, UnsafeStateDirectoryError
+            if isinstance(exc, (InstanceSelectionError, InstanceConnectionError, UnsafeStateDirectoryError)):
                 print(str(exc))
                 return 1
             if isinstance(exc, RetainedTunnelStateError):

@@ -142,7 +142,7 @@ def test_maestro_reads_explicit_session_and_history(monkeypatch):
     read.assert_called_once_with('s1', history='Interactive.3')
 
 
-@pytest.mark.parametrize('status,history,reads', [('done', '"Interactive.4"', 1),
+@pytest.mark.parametrize('status,history,reads', [('done', 'Interactive.4', 1),
     ('running', 'Interactive.4', 0), ('done', 'nil', 0)])
 def test_maestro_reads_only_confirmed_run(monkeypatch, status, history, reads):
     events = []
@@ -557,7 +557,7 @@ def test_maestro_read_and_run_report_no_results_as_error(monkeypatch):
 
     missing_csv = NoResults('maeExportOutputView did not produce a CSV for Interactive.5')
     maestro = SimpleNamespace(
-        run_and_wait=Mock(return_value=('"Interactive.5"', 'done')),
+        run_and_wait=Mock(return_value=('Interactive.5', 'done')),
         read_results=Mock(return_value=missing_csv),
     )
     monkeypatch.setattr(mcp, '_client', lambda: SimpleNamespace(maestro=maestro))
