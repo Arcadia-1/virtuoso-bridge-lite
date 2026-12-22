@@ -28,6 +28,7 @@ from virtuoso_bridge.virtuoso.editor import ensure_operation_response
 from virtuoso_bridge.virtuoso.ops import (
     escape_skill_string,
     open_cell_view,
+    q as _q,
     skill_point,
     skill_point_list,
 )
@@ -595,11 +596,6 @@ def plan_manifest_circuit(
     return prepared, layout
 
 
-def _result_errors(result: Any) -> list[str]:
-    errors = getattr(result, "errors", None)
-    return list(errors or [])
-
-
 def _read_master_offsets(
     client: Any,
     device: Mapping[str, Any],
@@ -626,7 +622,7 @@ let((cv result pin fig box ctr)
   result)
 '''
     response = client.execute_skill(skill, timeout=30)
-    errors = _result_errors(response)
+    errors = response_fields(response)[0]
     if errors:
         raise RuntimeError(f'master probe failed for {_master_key(device)}: {errors[0]}')
     actual: dict[str, list[float]] = {}
@@ -675,10 +671,6 @@ def validate_process_master_offsets(
                 )
             checked.append({"master": key, "pinOffsets": actual})
     return checked
-
-
-def _q(value: str) -> str:
-    return f'"{escape_skill_string(value)}"'
 
 
 def _find_net_expr(net_name: str) -> str:
@@ -2201,7 +2193,7 @@ def capture_schematic_cell(
     if not math.isfinite(margin) or margin <= 0:
         raise ValueError("margin must be positive")
     opened = client.open_window(library, cell, view=view, timeout=timeout)
-    errors = _result_errors(opened)
+    errors = response_fields(opened)[0]
     if errors:
         raise RuntimeError(f"open {library}/{cell}: {errors[0]}")
     match = re.search(r"window:(\d+)", str(getattr(opened, "output", "")))
@@ -2217,13 +2209,13 @@ def capture_schematic_cell(
         f"hiZoomRelativeScale(vbWindow {margin:g}))",
         timeout=30,
     )
-    errors = _result_errors(zoomed)
+    errors = response_fields(zoomed)[0]
     if errors:
         raise RuntimeError(f"zoom {library}/{cell}: {errors[0]}")
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     captured = client.screenshot(output=path, target=window_number, timeout=60)
-    errors = _result_errors(captured)
+    errors = response_fields(captured)[0]
     if errors:
         raise RuntimeError(f"screenshot {library}/{cell}: {errors[0]}")
     return path

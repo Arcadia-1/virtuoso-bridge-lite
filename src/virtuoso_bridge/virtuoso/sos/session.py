@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-import math
 import posixpath
 import re
 import shlex
@@ -17,10 +16,10 @@ from .cellview import (
     _STATUS_NOTICES,
     _ONLINE_NOTICE,
     _maestro_active,
+    _named_target,
     _parse_nobjstatus,
     _parse_nobjstatus_record,
     _resolve_ciw_target,
-    _text,
 )
 from .environment import resolve_soscmd, sos_runner
 from .workarea import SOSWorkarea
@@ -74,15 +73,6 @@ class SOSLockInfo:
             },
             "diagnostics": list(self.diagnostics),
         }
-
-
-def _target(lib: str, cell: str, view: str, timeout: float) -> SOSCellViewTarget:
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("timeout must be finite and positive.")
-    return SOSCellViewTarget(*(
-        _text(value, label)
-        for value, label in ((lib, "lib"), (cell, "cell"), (view, "view"))
-    ))
 
 
 def _run_in(owner: VirtuosoClient, directory: str, executable: str, *args: str,
@@ -205,7 +195,7 @@ def _lock_record(area: SOSWorkarea, target: SOSCellViewTarget, timeout: float):
 
 def lock_info_cellview(owner: VirtuosoClient, lib: str, cell: str, view: str, *,
                        timeout: float = 60, soscmd: str | None = None) -> SOSLockInfo:
-    target = _target(lib, cell, view, timeout)
+    target = _named_target(lib, cell, view, timeout)
     if sos_runner(owner) is None:
         raise RuntimeError(
             "SOS requires a GUI-host SSH runner or an explicitly local POSIX client."
@@ -233,7 +223,7 @@ def lock_info_cellview(owner: VirtuosoClient, lib: str, cell: str, view: str, *,
 
 def diagnose_session_cellview(owner: VirtuosoClient, lib: str, cell: str, view: str, *,
                               timeout: float = 60, soscmd: str | None = None) -> dict:
-    target = _target(lib, cell, view, timeout)
+    target = _named_target(lib, cell, view, timeout)
     checks: list[dict] = []
     session: dict[str, str | int] = {"running": 0}
     state = None

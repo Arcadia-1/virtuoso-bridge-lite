@@ -12,9 +12,8 @@ Usage:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from virtuoso_bridge.virtuoso.editor import (
+    CellviewEditor,
     EDITOR_OPENED,
     ensure_operation_response,
     redraw_editor_windows,
@@ -32,31 +31,11 @@ from virtuoso_bridge.virtuoso.layout.ops import (
     layout_bind_current_or_open_cell_view,
 )
 
-if TYPE_CHECKING:
-    from virtuoso_bridge import VirtuosoClient
 
-
-class LayoutEditor:
+class LayoutEditor(CellviewEditor):
     """Context manager: open cellview → accumulate commands → save."""
 
-    def __init__(
-        self,
-        client: VirtuosoClient,
-        lib: str,
-        cell: str,
-        view: str = "layout",
-        mode: str = "a",
-        timeout: int = 60,
-        keep_open: bool = False,
-    ) -> None:
-        self.client = client
-        self.keep_open = keep_open
-        self.lib = lib
-        self.cell = cell
-        self.view = view
-        self.mode = mode
-        self.timeout = timeout
-        self.commands: list[str] = []
+    default_view = "layout"
 
     def __enter__(self) -> LayoutEditor:
         if self.mode == "w":
@@ -79,10 +58,6 @@ class LayoutEditor:
         # this cellview instead of the current window; cleared on exit below.
         self.commands.append(f"{LAYOUT_EDIT_CV_MARKER} = cv")
         return self
-
-    def add(self, skill_cmd: str) -> None:
-        """Append a SKILL command to the batch."""
-        self.commands.append(skill_cmd)
 
     def close(self) -> None:
         """Append a close-cellview operation."""

@@ -16,6 +16,7 @@ from virtuoso_bridge.virtuoso.maestro.history import (
     unlock_history,
 )
 from virtuoso_bridge.virtuoso.ops import escape_skill_string
+from virtuoso_bridge.virtuoso.response import transport_outcome_unknown
 
 
 TAG = "VB_MAESTRO_HISTORY_V1"
@@ -380,7 +381,7 @@ def test_transport_outcome_unknown_returns_false_for_not_started(tmp_path, metad
     from virtuoso_bridge.virtuoso.maestro import history as history_mod
 
     failed = _result(ok=False, errors=["Shared CIW request not sent"], metadata=metadata)
-    assert history_mod._transport_outcome_unknown(failed) is False
+    assert transport_outcome_unknown(failed) is False
 
     client_lock = _Client(
         _result(_inventory(_row("Interactive.1"))),

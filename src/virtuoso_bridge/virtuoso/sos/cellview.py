@@ -82,6 +82,12 @@ def _text(value: str, label: str) -> str:
     return value
 
 
+def _named_target(lib: str, cell: str, view: str, timeout: float) -> SOSCellViewTarget:
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be finite and positive.")
+    return SOSCellViewTarget(_text(lib, "lib"), _text(cell, "cell"), _text(view, "view"))
+
+
 def _absolute_path(value: str) -> str:
     _text(value, "Remote path")
     if not posixpath.isabs(value) or value.startswith("//") or ".." in value.split("/"):

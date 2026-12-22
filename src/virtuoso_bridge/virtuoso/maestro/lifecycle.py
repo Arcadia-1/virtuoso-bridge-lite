@@ -20,7 +20,7 @@ from virtuoso_bridge.virtuoso.maestro.reader.state import (
     get_session_state,
     list_session_states,
 )
-from virtuoso_bridge.virtuoso.x11 import _detect_remote_python
+from virtuoso_bridge.virtuoso.x11 import _detect_remote_python, _run as _x11_run
 
 logger = logging.getLogger(__name__)
 
@@ -28,34 +28,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # X11 key sending (for dismissing dialogs that block SKILL)
 # ---------------------------------------------------------------------------
-
-def _x11_run(runner, cmd: str, timeout: int = 5):
-    """Run a shell command via SSH if *runner* is given, else locally.
-
-    Returned object exposes ``.returncode`` / ``.stdout`` / ``.stderr``
-    in both branches so callers can be agnostic.
-    """
-    if runner is not None:
-        return runner.run_command(cmd, timeout=timeout)
-    import subprocess
-    from types import SimpleNamespace
-    try:
-        r = subprocess.run(
-            ["sh", "-c", cmd],
-            capture_output=True, text=True, timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return SimpleNamespace(returncode=124, stdout="", stderr="timeout")
-    except FileNotFoundError:
-        # No /bin/sh — Windows local mode for example.  X11 isn't usable
-        # anyway in that environment; surface a no-op rather than crash.
-        return SimpleNamespace(returncode=127, stdout="", stderr="no shell")
-    return SimpleNamespace(
-        returncode=r.returncode,
-        stdout=r.stdout or "",
-        stderr=r.stderr or "",
-    )
-
 
 def _resolve_connected_pid(client: VirtuosoClient, *, timeout: float = 5) -> int | None:
     """Resolve the verified connected CIW PID from ``client.dialogs``, else ``None``."""
