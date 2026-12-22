@@ -6,7 +6,6 @@ import argparse
 import concurrent.futures
 import os
 import re
-import shlex
 import sys
 import time
 from collections.abc import Callable
@@ -347,11 +346,6 @@ def _wait_for_tunnel_running(profile: str | None, timeout: float = 5.0) -> bool:
         time.sleep(0.25)
 
 
-def _start_one() -> int:
-    """Start tunnel for the current profile (read from _CLI_PROFILE)."""
-    return _start_one_profile(_get_cli_profile())
-
-
 def cli_start(selected_port: int | None = None, *, replace_setup: bool = False) -> int:
     _load_cli_env()
     profile = _get_cli_profile()
@@ -470,35 +464,6 @@ def _close_quietly(resource: object) -> None:
         close()
 
 
-def _state_or_local_daemon_token(state: dict | None, profile: str | None) -> str | None:
-    """Token for a bare diagnostics client: SSH fetch or local read.
-
-    The token never lives in state.json (normally readable); it is fetched
-    over SSH for remote daemons or read from the local token file.  Both
-    fallbacks are read-only — the daemon (or `local()`) provisions the file;
-    diagnostics never create one and never raise.
-    """
-    from virtuoso_bridge import daemon_auth
-    from virtuoso_bridge.transport.tunnel import _is_localhost
-
-    remote = bool((state or {}).get("remote_host")) and not _is_localhost(
-        (state or {}).get("remote_host")
-    )
-    if remote:
-        ssh = None
-        try:
-            from virtuoso_bridge.transport.tunnel import SSHClient
-
-            ssh = SSHClient.from_env(keep_remote_files=True, profile=profile)
-            return ssh.read_daemon_token()
-        except Exception as exc:
-            print(f"[warning] daemon token unavailable: {exc}")
-            return None
-        finally:
-            _close_quietly(ssh)
-    return daemon_auth.read_local_token()
-
-
 def _describe_lane(caps: dict | None) -> str:
     """The daemon's IPC lane state from its handshake, unless it is idle."""
     lane = (caps or {}).get("lane")
@@ -532,14 +497,6 @@ def _print_stale_daemon_hint() -> None:
     print("    RBStop()")
     print("    load(\".../virtuoso_setup.il\")")
     print("  If that does not clear it, use RBStopAll() before loading again.")
-
-
-def _print_cross_user_daemon_failure(error: str) -> None:
-    from virtuoso_bridge.daemon_guard import OVERRIDE_ENV
-
-    print("\n[daemon identity] FAILED")
-    print(f"  {error}")
-    print(f"  Set {OVERRIDE_ENV}=1 only if this cross-user connection is intentional.")
 
 
 def _print_status(selected_port: int | None = None) -> int:
@@ -835,7 +792,6 @@ def cli_license() -> int:
     from virtuoso_bridge.transport.tunnel import _is_localhost
     from virtuoso_bridge.spectre.runner import SpectreSimulator
 
-    suffix = f"_{profile}" if profile else ""
     configured_host = remote_host_roles_from_os(profile, load=False).spectre_host or ""
 
     ssh = None
@@ -1912,7 +1868,6 @@ def cli_snapshot() -> int:
     """
     _load_cli_env()
     import json
-    import re
     import sys
     from virtuoso_bridge import VirtuosoClient
     from virtuoso_bridge.virtuoso import snapshot as poly_snapshot

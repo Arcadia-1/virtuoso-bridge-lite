@@ -700,7 +700,6 @@ def test_start_warns_when_it_replaced_a_setup_for_another_port(monkeypatch, caps
 
 
 def test_restart_exits_nonzero_when_the_daemon_restart_fails(monkeypatch) -> None:
-    monkeypatch.setattr(cli, "_start_one", lambda: 0)
     monkeypatch.setattr(cli, "_restart_daemon_one", lambda profile: False)
     monkeypatch.setattr(
         "virtuoso_bridge.transport.tunnel.SSHClient",

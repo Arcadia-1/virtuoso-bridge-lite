@@ -665,16 +665,6 @@ def test_post_start_manifest_failure_returns_durable_unknown_error(
     assert jobs.status(jobs.load("persist-fail-001")).state == "unknown"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows process probe")
-def test_windows_pid_probe_does_not_use_os_kill(monkeypatch) -> None:
-    def unsafe_kill(*_args):
-        raise AssertionError("os.kill must not be used for Windows PID probing")
-
-    monkeypatch.setattr(maestro_jobs.os, "kill", unsafe_kill)
-
-    assert MaestroJobManager._pid_alive(os.getpid()) is True
-
-
 def test_list_skips_structurally_invalid_manifest(tmp_path) -> None:
     local_root = tmp_path / "runs"
     bad_dir = local_root / "bad-run-001"

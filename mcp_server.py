@@ -59,8 +59,6 @@ SERVER_INFO = {"name": "virtuoso-bridge", "version": "1.1.0",
 
 SKILLS_EXT = "io.modelcontextprotocol/skills"
 META_VER = "io.modelcontextprotocol/protocolVersion"
-META_CAPS = "io.modelcontextprotocol/clientCapabilities"
-META_INFO = "io.modelcontextprotocol/clientInfo"
 META_SERVER = "io.modelcontextprotocol/serverInfo"
 
 PAGE_SIZE = 50
@@ -264,7 +262,6 @@ def _redact(text: str) -> str:
 # Deterministic order (sorted by name). Improves prompt-cache hits.
 
 def _tool_defs() -> list[dict]:
-    obj = {"type": "object"}
     t = [
         ("status", "Tunnel, daemon and Spectre license state. Read-only.",
          {"type": "object", "properties": {}, "additionalProperties": False},
@@ -444,7 +441,6 @@ def _tool_defs() -> list[dict]:
              "description": d, "inputSchema": s, "annotations": a} for n, d, s, a in t]
 
 
-TOOL_NAMES = [d["name"] for d in _tool_defs()]
 # ---------------------------------------------------------------- tool impl
 
 # --- shared Virtuoso client (one TCP session per process) ---

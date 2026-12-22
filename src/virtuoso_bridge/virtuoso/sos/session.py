@@ -13,7 +13,6 @@ from .cellview import (
     SOSCellViewState,
     SOSCellViewTarget,
     _NOBJSTATUS_ATTRIBUTES,
-    _OA_TYPES,
     _STATUS_FORMAT,
     _STATUS_NOTICES,
     _ONLINE_NOTICE,

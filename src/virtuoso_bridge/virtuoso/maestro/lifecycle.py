@@ -184,11 +184,6 @@ def _send_x11_events(runner, events: list[tuple[int, int]], *, pid: int | None =
     _x11_run(runner, cmd, timeout=5)
 
 
-def _send_x11_key(runner, keysym: int, *, pid: int | None = None) -> None:
-    """Send a single keypress to the verified Virtuoso X11 display."""
-    _send_x11_events(runner, [(keysym, 1), (keysym, 0)], pid=pid)
-
-
 def _send_x11_alt_n(runner, *, pid: int | None = None) -> None:
     """Send Alt+N (No/Don't Save) to the verified Virtuoso X11 display."""
     _send_x11_events(

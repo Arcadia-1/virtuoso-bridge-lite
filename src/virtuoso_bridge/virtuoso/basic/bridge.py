@@ -242,7 +242,6 @@ class VirtuosoClient(VirtuosoInterface):
         self._tunnel = tunnel  # SSHClient, if provided
         self._log_to_ciw = log_to_ciw
         self._daemon_token = daemon_token
-        self._pending_nonce: str | None = None
         self._daemon_caps: dict[str, Any] | None = None
         self._handshake_busy_retries = 0
         self._remote_virtuoso_pid: int | None = None
@@ -2272,7 +2271,6 @@ let((result winName ciwNum)
 
     def _build_hello_payload(self) -> dict[str, Any]:
         nonce = secrets.token_hex(16)
-        self._pending_nonce = nonce
         payload: dict[str, Any] = {
             "proto": daemon_auth.PROTOCOL_VERSION,
             "nonce": nonce,
@@ -2528,7 +2526,6 @@ let((result winName ciwNum)
                 timeout=request_timeout,
                 **binding_fields,
             )
-        self._pending_nonce = nonce
         raw = self._exchange_payload(payload, deadline)
         if self._daemon_token and nonce:
             if raw[:1] == b"\x15" and raw[1:].startswith(b"AuthError"):

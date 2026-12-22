@@ -186,15 +186,6 @@ def _pinned_process_env(pid_text, display):
     return {"DISPLAY": process_env["DISPLAY"], "XAUTHORITY": process_env.get("XAUTHORITY")}
 
 
-def find_x11_env(user=None):
-    """Return the first interactive Virtuoso X11 environment for compatibility."""
-    candidates = find_x11_envs(user)
-    if not candidates:
-        return {"DISPLAY": None, "XAUTHORITY": None}
-
-    return candidates[0]
-
-
 def _parse_window_line(line):
     """Parse one xwininfo tree/children line."""
     line = line.strip()
@@ -599,27 +590,6 @@ def _parse_xprop_inspection(output):
             metadata["class"] = values
     metadata["title"] = titles.get("net") or titles.get("wm") or ""
     return metadata
-
-
-def _parse_window_info_text(output):
-    geometry = {}
-    mapped = False
-    for raw_line in output.splitlines():
-        line = raw_line.strip()
-        try:
-            if line.startswith("Absolute upper-left X:"):
-                geometry["x"] = int(line.split(":", 1)[1].strip())
-            elif line.startswith("Absolute upper-left Y:"):
-                geometry["y"] = int(line.split(":", 1)[1].strip())
-            elif line.startswith("Width:"):
-                geometry["w"] = int(line.split(":", 1)[1].strip())
-            elif line.startswith("Height:"):
-                geometry["h"] = int(line.split(":", 1)[1].strip())
-            elif "Map State:" in line and "IsViewable" in line:
-                mapped = True
-        except (ValueError, IndexError):
-            pass
-    return {"geometry": geometry, "mapped": mapped}
 
 
 def _inspection_subprocess_env(process_env):

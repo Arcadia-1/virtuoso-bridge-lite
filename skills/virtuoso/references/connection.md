@@ -172,7 +172,7 @@ the files it needs, rather than exposing or copying the entire real home:
   `~/.virtuoso-bridge/bridge_token`. The remote daemon's token stays on its host.
   The generic runtime-directory overrides do not move these authentication files.
 
-`VB_CONFIG_DIR` and `VB_HOME` are not selectors for legacy `.env` discovery.
+`VB_HOME` is not a selector for legacy `.env` discovery.
 Changing `HOME` globally also affects other tools, SSH paths and token caches;
 use explicit paths instead of treating a home override as a bridge-only setting.
 
