@@ -15,6 +15,7 @@ import hmac
 import importlib.util
 import json
 import os
+import select
 import shutil
 import socket
 import subprocess
@@ -826,6 +827,28 @@ def _raw_exchange(port: int, payload: dict) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _saturate_slots(port: int, holders: list[socket.socket], is_busy) -> None:
+    """Hold all eight worker slots with idle connections.
+
+    The daemon frees a slot just after the client sees its connection close, so
+    a connection opened right after another exchange can be turned away. The
+    daemon closes such a connection within its 0.5 s refusal timeout, while an
+    accepted one stays open for 5 s; replace the closed ones until eight last.
+    """
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        while len(holders) < 8:
+            holders.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+        time.sleep(0.75)
+        turned_away = select.select(holders, [], [], 0)[0]
+        if not turned_away and is_busy():
+            return
+        for conn in turned_away:
+            conn.close()
+            holders.remove(conn)
+    pytest.fail("daemon slots did not saturate in time")
+
+
 def _wait_for_listener(proc: subprocess.Popen, port: int) -> None:
     import time
 
@@ -1152,27 +1175,17 @@ class TestRealDaemon:
             ready_caps = json.loads(daemon_auth.verify_response(ready_reply, token, ready_nonce)[1:])
             assert ready_caps["auth"] == "on"
 
-            def wait_for_saturation(prefix: str) -> str:
-                deadline = time.monotonic() + 2.0
-                attempt = 0
-                last_reply = ""
-                while time.monotonic() < deadline:
-                    attempt += 1
-                    probe_nonce = f"{prefix}{attempt:030x}"
-                    last_reply = signed_hello(probe_nonce)
-                    if last_reply.startswith(NAK):
-                        verified = daemon_auth.verify_response(last_reply, token, probe_nonce)
-                        if verified == NAK + "BusyError: daemon connection limit reached":
-                            return verified
-                    time.sleep(0.02)
-                pytest.fail(f"daemon slots did not saturate in time; last reply={last_reply!r}")
+            def refused_with_signed_busy() -> bool:
+                nonce = os.urandom(16).hex()
+                reply = signed_hello(nonce)
+                return (
+                    reply.startswith(NAK)
+                    and daemon_auth.verify_response(reply, token, nonce)
+                    == NAK + "BusyError: daemon connection limit reached"
+                )
 
-            # Occupy all 8 daemon worker slots with idle open connections and verify saturation.
-            for _ in range(8):
-                s = socket.create_connection(("127.0.0.1", port), timeout=5)
-                holders.append(s)
-            verified_busy = wait_for_saturation("88")
-            assert verified_busy == NAK + "BusyError: daemon connection limit reached"
+            # Occupy every daemon worker slot with idle open connections.
+            _saturate_slots(port, holders, refused_with_signed_busy)
 
             # 1) Unauthorized peer hitting connection limit gets AuthError, not signed BusyError.
             bad_nonce = "99" * 16
@@ -1190,13 +1203,14 @@ class TestRealDaemon:
             # 2) VirtuosoClient hitting connection limit on handshake retries and succeeds
             #    as soon as a slot is freed (never false DaemonAuthError).
             def release_one_soon() -> None:
-                time.sleep(0.2)
+                time.sleep(0.5)
                 if holders:
                     holders.pop().close()
 
+            # The first client imports the operation modules; do that before the timer.
+            client = VirtuosoClient(host="127.0.0.1", port=port, daemon_token=token)
             releaser = threading.Thread(target=release_one_soon, daemon=True)
             releaser.start()
-            client = VirtuosoClient(host="127.0.0.1", port=port, daemon_token=token)
             res = client.execute_skill("1+1", timeout=5)
             releaser.join(timeout=2)
             assert res.status is ExecutionStatus.SUCCESS, res.errors
@@ -1206,8 +1220,7 @@ class TestRealDaemon:
             # 3) Re-fill the 8th slot and verify saturation; now handshake is cached so
             #    execute_skill itself hits connection limit, verifies signed BusyError,
             #    retries, and succeeds.
-            holders.append(socket.create_connection(("127.0.0.1", port), timeout=5))
-            wait_for_saturation("aa")
+            _saturate_slots(port, holders, refused_with_signed_busy)
             releaser2 = threading.Thread(target=release_one_soon, daemon=True)
             releaser2.start()
             res2 = client.execute_skill("1+1", timeout=5)
@@ -1267,27 +1280,21 @@ class TestRealDaemon:
             assert ready_reply.startswith(STX)
             assert json.loads(ready_reply[1:])["auth"] == "off"
 
-            for _ in range(8):
-                holders.append(socket.create_connection(("127.0.0.1", port), timeout=5))
-
-            sat_deadline = time.monotonic() + 2.0
-            saturated = False
-            while time.monotonic() < sat_deadline:
-                probe = _raw_exchange(port, {"proto": 1, "op": "hello"})
-                if probe == NAK + "BusyError: daemon connection limit reached":
-                    saturated = True
-                    break
-                time.sleep(0.02)
-            assert saturated, "auth-off daemon slots did not saturate in time"
+            _saturate_slots(
+                port, holders,
+                lambda: _raw_exchange(port, {"proto": 1, "op": "hello"})
+                == NAK + "BusyError: daemon connection limit reached",
+            )
 
             def release_one_soon() -> None:
-                time.sleep(0.2)
+                time.sleep(0.5)
                 if holders:
                     holders.pop().close()
 
+            # The first client imports the operation modules; do that before the timer.
+            client = VirtuosoClient(host="127.0.0.1", port=port, daemon_token=None)
             releaser = threading.Thread(target=release_one_soon, daemon=True)
             releaser.start()
-            client = VirtuosoClient(host="127.0.0.1", port=port, daemon_token=None)
             res = client.execute_skill("1+1", timeout=5)
             releaser.join(timeout=2)
             assert res.status is ExecutionStatus.SUCCESS, res.errors
