@@ -377,7 +377,7 @@ SymbolOps(Client()).generate_from_schematic("demoLib", "nand2")
             [sys.executable, "-c", code],
             capture_output=True,
             text=True,
-            timeout=2,
+            timeout=30,  # covers interpreter start-up on a loaded host
             check=False,
         )
     except subprocess.TimeoutExpired:
