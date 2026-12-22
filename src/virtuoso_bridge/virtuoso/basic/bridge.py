@@ -221,6 +221,7 @@ class VirtuosoClient(DocsLookup, VirtuosoInterface):
         self._port = port
         self._timeout = timeout
         self._tunnel = tunnel  # SSHClient, if provided
+        self._closed = False
         self._log_to_ciw = log_to_ciw
         self._daemon_token = daemon_token
         self._daemon_caps: dict[str, Any] | None = None
@@ -1898,6 +1899,7 @@ let((result winName ciwNum)
 
     def close(self) -> None:
         """Close the bridge. Tunnel cleanup is handled by SSHClient."""
+        self._closed = True
         if self._tunnel is not None:
             try:
                 self._tunnel.close()
@@ -1906,6 +1908,7 @@ let((result winName ciwNum)
 
     def __del__(self) -> None:
         try:
-            self.close()
+            if not self._closed:
+                self.close()
         except Exception:
             pass
