@@ -1,0 +1,2 @@
+graft skills
+global-exclude __pycache__/* *.pyc .DS_Store

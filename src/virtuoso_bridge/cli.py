@@ -2187,6 +2187,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_install.add_argument("--scratch-root",
                             help="Registry root shared with clients; default: daemon environment, then /tmp/virtuoso_bridge_<user>")
 
+    subparsers.add_parser(
+        "mcp", help="Serve the bridge to an MCP client over stdio",
+        description="Started by an MCP client, not by hand; speaks JSON-RPC on stdin/stdout. "
+                    "Configure it with VB_* variables in the client's env block or a .env file.",
+    )
+
     sp_init = subparsers.add_parser("init", help="Create a starter .env")
     sp_init.add_argument(
         "remote", nargs="?", default=None,
@@ -2672,6 +2678,10 @@ def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
     if args.command == "install-daemon":
         from virtuoso_bridge.daemon_setup import cli_install_daemon
         return cli_install_daemon(args.destination, args.python, args.scratch_root)
+    if args.command == "mcp":
+        from virtuoso_bridge.mcp_server import main as serve_mcp
+        serve_mcp()
+        return 0
     if args.command == "sos" and getattr(args, "json", False):
         import sys
         from contextlib import redirect_stdout
