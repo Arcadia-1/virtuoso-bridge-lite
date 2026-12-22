@@ -24,6 +24,7 @@ import time
 from typing import Any, Iterable, Mapping, Sequence, Union
 import uuid
 
+from virtuoso_bridge.virtuoso.basic.composition import protected_skill
 from virtuoso_bridge.virtuoso.editor import ensure_operation_response
 from virtuoso_bridge.virtuoso.ops import (
     escape_skill_string,
@@ -695,13 +696,14 @@ def _create_instance(
         f'vbMaster = dbOpenCellViewByType({_q(library)} {_q(cell)} {_q(view)} '
         '"schematicSymbol" "r") '
         'unless(vbMaster error("instance master open failed")) '
-        "vbResult = unwindProtect(progn("
-        f'vbInst = dbCreateInst(cv vbMaster {_q(reference)} '
-        f'{skill_point(xy[0], xy[1])} {_q(orientation)}) '
-        'unless(vbInst error("instance creation failed")) '
-        "vbInst) "
-        'when(vbMaster unless(dbClose(vbMaster) error("instance master close failed")) '
-        "vbMaster = nil)) vbResult)"
+        "vbResult = " + protected_skill(
+            f'vbInst = dbCreateInst(cv vbMaster {_q(reference)} '
+            f'{skill_point(xy[0], xy[1])} {_q(orientation)}) '
+            'unless(vbInst error("instance creation failed")) '
+            "vbInst",
+            'when(vbMaster unless(dbClose(vbMaster) error("instance master close failed")) '
+            "vbMaster = nil)",
+        ) + " vbResult)"
     )
 
 
@@ -717,13 +719,14 @@ def _create_pin(
         f'vbPinMaster = dbOpenCellViewByType("basic" {_q(master)} "symbol" '
         '"schematicSymbol" "r") '
         'unless(vbPinMaster error("pin master open failed")) '
-        "vbResult = unwindProtect(progn("
-        f'vbPin = schCreatePin(cv vbPinMaster {_q(name)} {_q(direction)} nil '
-        f'{skill_point(xy[0], xy[1])} {_q(orientation)}) '
-        f'unless(vbPin error("pin creation failed: {escape_skill_string(name)}")) '
-        "vbPin) "
-        'when(vbPinMaster unless(dbClose(vbPinMaster) error("pin master close failed")) '
-        "vbPinMaster = nil)) vbResult)"
+        "vbResult = " + protected_skill(
+            f'vbPin = schCreatePin(cv vbPinMaster {_q(name)} {_q(direction)} nil '
+            f'{skill_point(xy[0], xy[1])} {_q(orientation)}) '
+            f'unless(vbPin error("pin creation failed: {escape_skill_string(name)}")) '
+            "vbPin",
+            'when(vbPinMaster unless(dbClose(vbPinMaster) error("pin master close failed")) '
+            "vbPinMaster = nil)",
+        ) + " vbResult)"
     )
 
 
@@ -1622,10 +1625,10 @@ def import_manifest_circuit(
         "let((cv vbBuildResult) "
         f"{open_cell_view(library, staging_cell, view='schematic', mode='w')} "
         'unless(cv error("staged schematic open failed")) '
-        "vbBuildResult = unwindProtect(progn("
-        + " ".join(commands)
-        + ') when(cv unless(dbClose(cv) error("staged schematic close failed")) '
-        "cv = nil)) vbBuildResult)"
+        "vbBuildResult = " + protected_skill(
+            " ".join(commands),
+            'when(cv unless(dbClose(cv) error("staged schematic close failed")) cv = nil)',
+        ) + " vbBuildResult)"
     )
 
     started = time.monotonic()

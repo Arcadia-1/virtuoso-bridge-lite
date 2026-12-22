@@ -622,15 +622,18 @@ def _send_recovery_reply(conn, request_nonce, payload):
 # "error while loading file ... at line N"; the real message is printed to
 # the CIW alone. So the file runs the code under errset, and the command
 # re-raises the captured error after load() returns, outside the file.
+# errset returning nil is what marks a failure. errset.errset only holds the
+# message, and cleanup code (dbClose() in an unwindProtect) may have reset it.
 _INLINE_SKILL_MAX_BYTES = 2048
 _MULTILINE_PREFIX = "_vb_eval_ok = errset(progn(\n"
 _MULTILINE_SUFFIX = "\n) t)\n_vb_eval_err = unless(_vb_eval_ok errset.errset)\n"
 _MULTILINE_RESULT = (
-    'if(_vb_eval_err then let((m) m = nth(4 _vb_eval_err) '
+    'if(_vb_eval_ok then car(_vb_eval_ok) else let((m) m = nth(4 _vb_eval_err) '
     'error("%s" if(and(m stringp(car(m))) '
     'strcat(if(substring(car(m) 1 8) == "*Error* " substring(car(m) 9) car(m)) '
     'if(cdr(m) strcat(" - " buildString(mapcar(lambda((x) sprintf(nil "%L" x)) cdr(m)) " ")) "")) '
-    'sprintf(nil "%L" _vb_eval_err)))) else car(_vb_eval_ok))'
+    'if(_vb_eval_err sprintf(nil "%L" _vb_eval_err) '
+    '"SKILL error; cleanup code cleared its message, see the CIW")))))'
 )
 
 

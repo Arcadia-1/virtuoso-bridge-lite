@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from virtuoso_bridge.models import ExecutionStatus, VirtuosoResult
-from virtuoso_bridge.virtuoso.basic.composition import compose_skill_script
+from virtuoso_bridge.virtuoso.basic.composition import compose_skill_script, protected_skill
 from virtuoso_bridge.virtuoso.ops import escape_skill_string
 
 if TYPE_CHECKING:
@@ -60,7 +60,7 @@ def wrap_editor_batch(
     extra_init: tuple[str, ...] = (),
     extra_cleanup: tuple[str, ...] = (),
 ) -> str:
-    """Wrap an editor batch in ``unwindProtect`` with handle close and global resets."""
+    """Wrap an editor batch so the handle is closed, globals are reset, and errors are kept."""
     init_cmds = [f"{EDITOR_CV} = nil", f"{EDITOR_OPENED} = nil", *extra_init]
     body = compose_skill_script([*init_cmds, *commands])
     cleanup_cmds: list[str] = []
@@ -71,7 +71,7 @@ def wrap_editor_batch(
     cleanup_cmds.append(f"{EDITOR_CV} = nil")
     cleanup_cmds.extend(extra_cleanup)
     cleanup = f"progn({' '.join(cleanup_cmds)})"
-    return f"unwindProtect({body} {cleanup})"
+    return protected_skill(body, cleanup)
 
 
 def redraw_editor_windows() -> str:

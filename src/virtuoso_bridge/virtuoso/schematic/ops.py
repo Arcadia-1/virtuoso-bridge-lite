@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from virtuoso_bridge.virtuoso.basic.composition import protected_skill
 from virtuoso_bridge.virtuoso.ops import (
     default_view_type_for,
     escape_skill_string,
@@ -63,11 +64,13 @@ def schematic_create_inst_by_master_name(
         "let((rbMaster) "
         f"rbMaster = {open_expr} "
         f'unless(rbMaster error("master cellview not found: {escaped_lib}/{escaped_cell}/{escaped_view}")) '
-        "unwindProtect("
-        f'dbCreateInst({cv_expr} rbMaster "{escape_skill_string(instance_name)}" '
-        f"{skill_point(x, y)} "
-        f'"{escape_skill_string(orientation)}") '
-        "when(rbMaster dbClose(rbMaster))))"
+        + protected_skill(
+            f'dbCreateInst({cv_expr} rbMaster "{escape_skill_string(instance_name)}" '
+            f"{skill_point(x, y)} "
+            f'"{escape_skill_string(orientation)}")',
+            "when(rbMaster dbClose(rbMaster))",
+        )
+        + ")"
     )
 
 def schematic_create_wire(
@@ -638,11 +641,13 @@ def schematic_create_pin(
         "let((rbPinMaster) "
         f"rbPinMaster = {_pin_master_expr(direction)} "
         f'unless(rbPinMaster error("pin master cellview not found: basic/{cell}/symbol")) '
-        "unwindProtect("
-        f'schCreatePin({cv_expr} rbPinMaster "{escape_skill_string(pin_name)}" '
-        f'"{escape_skill_string(direction)}" nil {skill_point(x, y)} '
-        f'"{escape_skill_string(orientation)}") '
-        "when(rbPinMaster dbClose(rbPinMaster))))"
+        + protected_skill(
+            f'schCreatePin({cv_expr} rbPinMaster "{escape_skill_string(pin_name)}" '
+            f'"{escape_skill_string(direction)}" nil {skill_point(x, y)} '
+            f'"{escape_skill_string(orientation)}")',
+            "when(rbPinMaster dbClose(rbPinMaster))",
+        )
+        + ")"
     )
 
 def schematic_create_pin_at_instance_term(
@@ -662,11 +667,13 @@ def schematic_create_pin_at_instance_term(
         "when(rbCtr "
         f"rbPinMaster = {_pin_master_expr(direction)} "
         f'unless(rbPinMaster error("pin master cellview not found: basic/{cell}/symbol")) '
-        "unwindProtect("
-        f'schCreatePin({cv_expr} rbPinMaster "{escape_skill_string(pin_name)}" '
-        f'"{escape_skill_string(direction)}" nil rbCtr '
-        f'"{escape_skill_string(orientation)}") '
-        "when(rbPinMaster dbClose(rbPinMaster)))))"
+        + protected_skill(
+            f'schCreatePin({cv_expr} rbPinMaster "{escape_skill_string(pin_name)}" '
+            f'"{escape_skill_string(direction)}" nil rbCtr '
+            f'"{escape_skill_string(orientation)}")',
+            "when(rbPinMaster dbClose(rbPinMaster))",
+        )
+        + "))"
     )
 
 def schematic_create_wire_between_instance_terms(

@@ -74,7 +74,7 @@ def test_multiline_request_runs_code_under_errset_and_reraises_after_load(monkey
     load = command.index(f'load("{path}")')
     reraise = command.index('error("%s"')
     assert reset < load < reraise
-    assert "else car(_vb_eval_ok)" in command
+    assert "if(_vb_eval_ok then car(_vb_eval_ok) else" in command
     assert command.endswith("\n") and command.count("\n") == 1
     assert _balanced(command.strip())
     assert _balanced(daemon._MULTILINE_PREFIX + daemon._MULTILINE_SUFFIX)

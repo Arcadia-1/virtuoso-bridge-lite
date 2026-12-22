@@ -187,7 +187,7 @@ def test_editors_validate_open_save_vb_editor_cv_and_wrap_in_unwind_protect(
 
     batch = client.batches[-1]
     assert _balanced(batch)
-    assert batch.startswith("unwindProtect(progn(")
+    assert "unwindProtect(progn(vbGuardOk = errset(" in batch
     view = "schematic" if ops_type is SchematicOps else ("layout" if ops_type is LayoutOps else "symbol")
     req = require_editor_cellview('demo"Lib', "demoCell", view)
     save = save_editor_cellview()
