@@ -259,8 +259,10 @@ def _parse_stream(fp, want: set[str] | None = None) -> Dict[str, Any]:
             time_vals.append(val)
         elif want is None or key in want:
             state[key] = val
-    if time_vals:
-        append_all()
+    # Match the full parser: an axis declaration alone is not a dataset.
+    if not time_vals:
+        return {}
+    append_all()
     data: Dict[str, Any] = {sweep_var: time_vals}
     data.update(series)
     return data

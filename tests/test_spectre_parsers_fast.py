@@ -292,3 +292,17 @@ def test_measure_period_guards_duplicate_timestamps_and_non_finite():
         [0.0, 0.5, 1.0, 0.0, 1.0, 0.0],
     )
     assert finite_res["period_s"] == pytest.approx(2e-9)
+
+@pytest.mark.parametrize("rows", ["", '"time" invalid\n"out" 1\n'])
+def test_swept_psf_without_axis_samples_returns_empty_fast(tmp_path, rows):
+    from virtuoso_bridge.spectre.parsers_fast import parse_dir_fast, parse_file_fast
+
+    path = tmp_path / "tran.tran"
+    path.write_text(
+        'HEADER\nSWEEP\n"time" "s"\nTRACE\n"out" "V"\nVALUE\n'
+        + rows + 'END\n',
+        encoding="utf-8",
+    )
+    assert parse_file_fast(path) == {}
+    assert parse_file_fast(path, want=["out"]) == {}
+    assert parse_dir_fast(tmp_path) == {}

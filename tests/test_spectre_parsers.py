@@ -539,3 +539,35 @@ END
 """
     data = _parse_psf_ascii_content(content)
     assert data == {"M0:gm": pytest.approx(1.5e-4), "M0:vth": pytest.approx(0.42)}
+
+@pytest.mark.parametrize("rows", ["", '"time" invalid\n"out" 1\n'])
+def test_swept_psf_without_axis_samples_is_not_success(tmp_path, rows):
+    from virtuoso_bridge.models import ExecutionStatus
+
+    path = tmp_path / "tran.tran"
+    path.write_text(
+        'HEADER\nSWEEP\n"time" "s"\nTRACE\n"out" "V"\nVALUE\n'
+        + rows + 'END\n',
+        encoding="utf-8",
+    )
+    result = parse_spectre_psf_ascii(path)
+    assert result.status == ExecutionStatus.FAILURE
+    assert not result.data
+    assert parse_psf_ascii_directory(tmp_path) == {}
+
+
+@pytest.mark.parametrize("layout", ["classic", "flat"])
+def test_empty_swept_psf_point_is_not_counted(tmp_path, layout):
+    header = 'HEADER\nSWEEP\n"time" "s"\nTRACE\n"out" "V"\nVALUE\n'
+    if layout == "classic":
+        empty = tmp_path / "sw1.sweep1" / "1" / "tran.tran"
+        valid = tmp_path / "sw1.sweep1" / "2" / "tran.tran"
+        empty.parent.mkdir(parents=True)
+        valid.parent.mkdir(parents=True)
+    else:
+        empty = tmp_path / "sw1-000_tran.tran"
+        valid = tmp_path / "sw1-001_tran.tran"
+    empty.write_text(header + 'END\n', encoding="utf-8")
+    valid.write_text(header + '"time" 0\n"out" 1.5\nEND\n', encoding="utf-8")
+
+    assert parse_sweep_psf_directory(tmp_path) == {2: {"time": [0.0], "out": [1.5]}}
