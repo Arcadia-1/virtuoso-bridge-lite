@@ -1,0 +1,15 @@
+[Unit]
+Description=Virtuoso Bridge Lite HTTPS/WSS Public Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/virtuoso-bridge-lite-relay
+ExecStart=/usr/bin/python3 /opt/virtuoso-bridge-lite-relay/app/relay_server.py --config /opt/virtuoso-bridge-lite-relay/relay.json
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

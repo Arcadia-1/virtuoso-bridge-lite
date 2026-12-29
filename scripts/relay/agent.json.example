@@ -1,0 +1,14 @@
+{
+  "relay_url": "https://<YOUR_PUBLIC_RELAY_IP>:443",
+  "worker_token": "<WORKER_TOKEN_FROM_RELAY_SERVER>",
+  "device_id": "ic-server-01",
+  "tags": ["centos7", "eda"],
+  "tls_fingerprint": "sha256:<RELAY_CERT_SHA256_HEX>",
+  "default_virtuoso_port": 65432,
+  "cadence_cshrc": "/path/to/cadence-env.sh",
+  "cadence_env_shell": "sh",
+  "spectre_bin": "/path/to/spectre",
+  "workspace_roots": ["/home/<ic_user>", "/tmp"],
+  "allow_terminal": true,
+  "heartbeat_sec": 10
+}

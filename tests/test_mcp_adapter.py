@@ -901,3 +901,199 @@ def test_read_waveform_surfaces_psf_parse_errors_and_rejects_invalid_at(monkeypa
     )
     resp_nan_t = mcp.dispatch_tool('read_waveform', {'path': str(nan_time), 'signals': ['OUT'], 'at': [0.0]}, {})
     assert resp_nan_t['isError'] is True
+
+
+def test_terminal_exec_plain_text_and_large_truncation(monkeypatch):
+    from virtuoso_bridge.transport.ssh import CommandResult
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    # 1) Small normal stdout -> plain readable text (NOT raw JSON dict dump)
+    fake_runner = SimpleNamespace(
+        backend='relay',
+        run_command=Mock(return_value=CommandResult(returncode=0, stdout='icuser\nhost1\n', stderr='')),
+    )
+    fake_ssh = SimpleNamespace(ssh_runner=fake_runner, close=Mock())
+    monkeypatch.setattr(SSHClient, 'from_env', classmethod(lambda cls, **kw: fake_ssh))
+
+    resp = mcp.dispatch_tool('terminal_exec', {'command': 'whoami && hostname'}, {})
+    assert not resp.get('isError')
+    text = resp['content'][0]['text']
+    assert text == 'icuser\nhost1'
+    assert not text.lstrip().startswith('{')
+    sc = resp['structuredContent']
+    assert sc['returncode'] == 0
+    assert sc['stdout_truncated'] is False
+    assert sc['stderr_truncated'] is False
+    assert sc['stdout_bytes'] == len(b'icuser\nhost1\n')
+
+    # 2) Non-zero exit with stderr -> [exit=2] header + --- stderr --- section
+    fake_runner.run_command = Mock(return_value=CommandResult(returncode=2, stdout='part\n', stderr='bad flag\n'))
+    resp_err = mcp.dispatch_tool('terminal_exec', {'command': 'bad'}, {})
+    assert '[exit=2]' in resp_err['content'][0]['text']
+    assert '--- stderr ---' in resp_err['content'][0]['text']
+    assert resp_err['structuredContent']['returncode'] == 2
+
+    # 3) >20 KB stdout -> cleanly truncated in-field; structuredContent stays valid JSON
+    big_out = 'A' * 25_000
+    fake_runner.run_command = Mock(return_value=CommandResult(returncode=0, stdout=big_out, stderr=''))
+    resp_big = mcp.dispatch_tool('terminal_exec', {'command': 'cat big.txt'}, {})
+    assert len(resp_big['content'][0]['text']) <= mcp.TEXT_LIMIT
+    assert 'truncated' in resp_big['content'][0]['text']
+    sc_big = resp_big['structuredContent']
+    assert sc_big['stdout_truncated'] is True
+    assert sc_big['stdout_bytes'] == 25_000
+    assert len(sc_big['stdout']) == mcp.TEXT_LIMIT
+    # Round-trip JSON serialization must remain strictly valid
+    reloaded = json.loads(json.dumps(sc_big))
+    assert reloaded['stdout_bytes'] == 25_000
+
+
+def test_download_and_upload_file_mcp_tools_and_safety(monkeypatch, tmp_path):
+    import hashlib
+    from virtuoso_bridge.transport.ssh import CommandResult
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    monkeypatch.setenv('VB_WORK_DIR', str(tmp_path))
+    monkeypatch.setenv('VB_SAFE_ROOTS', str(tmp_path))
+
+    # 220 KB binary payload round-trip through mocked SSHClient
+    payload_bytes = bytes(range(256)) * 880  # 225,280 bytes (>200 KB)
+    expected_sha = hashlib.sha256(payload_bytes).hexdigest()
+    remote_store: dict[str, bytes] = {}
+
+    def _fake_upload(local_p, remote_p, timeout=120):
+        remote_store[remote_p] = Path(local_p).read_bytes()
+        return CommandResult(returncode=0, stdout='', stderr='')
+
+    def _fake_download(remote_p, local_p, timeout=120):
+        Path(local_p).write_bytes(remote_store[remote_p])
+        return CommandResult(returncode=0, stdout='', stderr='')
+
+    fake_ssh = SimpleNamespace(
+        ssh_runner=SimpleNamespace(backend='relay'),
+        upload_file=_fake_upload,
+        download_file=_fake_download,
+        close=Mock(),
+    )
+    monkeypatch.setattr(SSHClient, 'from_env', classmethod(lambda cls, **kw: fake_ssh))
+
+    src_local = tmp_path / 'local_big.bin'
+    src_local.write_bytes(payload_bytes)
+
+    up = mcp.dispatch_tool('upload_file', {
+        'local_path': str(src_local),
+        'remote_path': '/home/icuser/sim/big.bin',
+    }, {})
+    assert not up.get('isError'), up
+    assert up['structuredContent']['bytes'] == len(payload_bytes)
+    assert up['structuredContent']['sha256'] == expected_sha
+    assert 'uploaded ' in up['content'][0]['text']
+
+    dst_local = tmp_path / 'sub' / 'pulled_big.bin'
+    dl = mcp.dispatch_tool('download_file', {
+        'remote_path': '/home/icuser/sim/big.bin',
+        'local_path': str(dst_local),
+    }, {})
+    assert not dl.get('isError'), dl
+    assert dl['structuredContent']['bytes'] == len(payload_bytes)
+    assert dl['structuredContent']['sha256'] == expected_sha
+    assert dst_local.read_bytes() == payload_bytes
+    assert 'downloaded ' in dl['content'][0]['text']
+
+    # Safety: local path outside allowed roots must be rejected
+    outside = tmp_path.parent / 'outside_escape_test.bin'
+    bad_local = mcp.dispatch_tool('download_file', {
+        'remote_path': '/home/icuser/sim/big.bin',
+        'local_path': str(outside),
+    }, {})
+    assert bad_local['isError'] is True
+
+    # Safety: control characters in remote_path must be rejected
+    bad_remote = mcp.dispatch_tool('upload_file', {
+        'local_path': str(src_local),
+        'remote_path': '/tmp/bad\nname.bin',
+    }, {})
+    assert bad_remote['isError'] is True
+
+
+def test_screenshot_defaults_to_vb_work_dir_shots_when_configured(monkeypatch, tmp_path):
+    from virtuoso_bridge.models import VirtuosoResult, ExecutionStatus
+
+    work = tmp_path / 'vb_work'
+    monkeypatch.setenv('VB_WORK_DIR', str(work))
+    seen_out: list[Path] = []
+
+    def _take(output, target, timeout=120):
+        seen_out.append(Path(output))
+        shot = Path(output) / 'cap.png'
+        shot.write_bytes(mcp._wave_png({'time': [0.0, 1.0], 'OUT': [0.0, 1.0]}))
+        return VirtuosoResult(status=ExecutionStatus.SUCCESS, output=str(shot))
+
+    monkeypatch.setattr(mcp, '_client', lambda: SimpleNamespace(screenshot=_take))
+    resp = mcp.dispatch_tool('screenshot', {'target': 'schematic'}, {})
+    assert not resp.get('isError'), resp
+    assert seen_out == [(work / 'shots').resolve()]
+    assert resp['structuredContent']['file'] == str((work / 'shots' / 'cap.png').resolve())
+
+
+def test_bridge_status_and_startup_reset_stale_cached_client_on_pid_change(monkeypatch):
+    from virtuoso_bridge.models import VirtuosoResult, ExecutionStatus
+
+    # 1) status sees new Virtuoso PID -> closes and clears old cached _CLIENT
+    old_client = SimpleNamespace(
+        _daemon_token='ab' * 32,
+        _daemon_caps={'proto': 1, 'virtuoso_pid': 1001, 'daemon_instance': 'a' * 32},
+        close=Mock(),
+    )
+    mcp._CLIENT['obj'] = old_client
+    mcp._CLIENT['at'] = 50.0
+    status_proc = subprocess.CompletedProcess(
+        [], 0, '[daemon] OK\n  authentication: on; Virtuoso PID: 2002\n', '',
+    )
+    monkeypatch.setattr(subprocess, 'run', Mock(return_value=status_proc))
+
+    resp = mcp._impl_bridge_status({})
+    assert not resp.get('isError')
+    old_client.close.assert_called_once_with()
+    assert mcp._CLIENT['obj'] is None
+    assert resp['structuredContent']['virtuoso_pid'] == 2002
+    assert resp['structuredContent']['client_reset'] is True
+
+    # 2) Same Virtuoso PID -> preserves cached _CLIENT
+    same_client = SimpleNamespace(
+        _daemon_token='ab' * 32,
+        _daemon_caps={'proto': 1, 'virtuoso_pid': 2002, 'daemon_instance': 'b' * 32},
+        close=Mock(),
+    )
+    mcp._CLIENT['obj'] = same_client
+    resp_same = mcp._impl_bridge_status({})
+    assert not resp_same.get('isError')
+    same_client.close.assert_not_called()
+    assert mcp._CLIENT['obj'] is same_client
+
+    # 3) startup starting a fresh tunnel resets cached client that has a bound virtuoso_pid
+    tunnel_proc = subprocess.CompletedProcess([], 0, 'Starting tunnel...\ntunnel.warm = 1.2s\n', '')
+    monkeypatch.setattr(subprocess, 'run', Mock(return_value=tunnel_proc))
+    resp_start = mcp._impl_bridge_start({})
+    assert not resp_start.get('isError')
+    same_client.close.assert_called_once_with()
+    assert mcp._CLIENT['obj'] is None
+
+    # 4) Pre-execution daemon_instance mismatch clears _CLIENT; uncertain timeout does NOT
+    stale_client = SimpleNamespace(
+        _daemon_token='cd' * 32,
+        _daemon_caps={'proto': 1, 'virtuoso_pid': 2002},
+        close=Mock(),
+    )
+    mcp._CLIENT['obj'] = stale_client
+    mcp._bridge_result(uncertain_result())
+    stale_client.close.assert_not_called()
+    assert mcp._CLIENT['obj'] is stale_client
+
+    mismatch_res = VirtuosoResult(
+        status=ExecutionStatus.ERROR,
+        errors=['Bridge authentication failed: AuthError: daemon_instance mismatch; request was not executed'],
+    )
+    mcp._bridge_result(mismatch_res)
+    stale_client.close.assert_called_once_with()
+    assert mcp._CLIENT['obj'] is None

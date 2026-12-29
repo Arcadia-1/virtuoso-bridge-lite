@@ -86,8 +86,17 @@ def remote_host_roles_from_os(
         return value or None
 
     legacy = _get("VB_REMOTE_HOST")
+    if not legacy:
+        backend = (_get("VB_SSH_BACKEND") or environ.get("VB_SSH_BACKEND", "").strip()).lower()
+        relay_url = _get("VB_RELAY_URL") or environ.get("VB_RELAY_URL", "").strip()
+        if backend == "relay" or relay_url:
+            legacy = (
+                _get("VB_RELAY_DEVICE")
+                or environ.get("VB_RELAY_DEVICE", "").strip()
+                or "vbr-relay"
+            )
     resolved = {
-        role: next((value for key in keys if (value := _get(key))), None)
+        role: next((value for key in keys if (value := _get(key))), None) or legacy
         for role, keys in HOST_ROLE_FALLBACKS.items()
     }
 

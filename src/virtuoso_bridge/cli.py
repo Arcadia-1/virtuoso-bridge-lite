@@ -694,14 +694,16 @@ def _print_spectre_status(profile: str | None, suffix: str) -> None:
 
 
 def _discover_profiles() -> list[str | None]:
-    """Scan environment for configured legacy or role-specific hosts.
+    """Scan environment for configured legacy, role-specific, or Relay hosts.
 
     Returns a list where None represents the default (unsuffixed) profile
     and strings represent named profiles.
     """
     profiles: list[str | None] = []
     seen: set[str | None] = set()
-    pattern = re.compile(r"^VB_(?:REMOTE|GUI|DEPLOY|DAEMON|SPECTRE)_HOST(?:_(.+))?$")
+    pattern = re.compile(
+        r"^VB_(?:(?:REMOTE|GUI|DEPLOY|DAEMON|SPECTRE)_HOST|RELAY_(?:URL|DEVICE))(?:_(.+))?$"
+    )
     for key in sorted(os.environ):
         m = pattern.match(key)
         if m and os.environ[key].strip():
@@ -709,6 +711,12 @@ def _discover_profiles() -> list[str | None]:
             if value not in seen:
                 seen.add(value)
                 profiles.append(value)
+    if (
+        os.environ.get("VB_SSH_BACKEND", "").strip().lower() == "relay"
+        and None not in seen
+    ):
+        seen.add(None)
+        profiles.insert(0, None)
     return profiles
 
 
@@ -2142,6 +2150,83 @@ def _print_sos_result(payload: dict, *, fallback: tuple[str, str, str] = ("", ""
 _print_result = _print_sos_result
 
 
+def cli_exec(*, cmd: str, cwd: str = "", cadence: bool = False, timeout: int = 60) -> int:
+    """Execute a shell command on the configured IC server (Relay, SSH, or local)."""
+    import shlex as _shlex
+    import subprocess as _sub
+    from virtuoso_bridge.cadence_env import CadenceEnvironment
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    if not cmd:
+        print("Usage: virtuoso-bridge exec [--cwd DIR] [--cadence] [--timeout 60] '<command>'", file=sys.stderr)
+        return 2
+    _load_cli_env()
+    full_cmd = f"cd {_shlex.quote(cwd)} && {cmd}" if cwd else cmd
+    if cadence:
+        cshrc = os.environ.get("VB_CADENCE_CSHRC", "").strip()
+        shell = os.environ.get("VB_CADENCE_ENV_SHELL", "sh").strip() or "sh"
+        if cshrc:
+            full_cmd = CadenceEnvironment(cshrc, shell=shell).wrap(full_cmd)
+    ssh = SSHClient.from_env(keep_remote_files=True, profile=_CLI_PROFILE[0])
+    try:
+        runner = ssh.ssh_runner
+        if runner is not None:
+            res = runner.run_command(full_cmd, timeout=timeout)
+            if res.stdout:
+                sys.stdout.write(res.stdout)
+            if res.stderr:
+                sys.stderr.write(res.stderr)
+            return int(res.returncode)
+        proc = _sub.run(["sh", "-c", full_cmd], timeout=timeout)
+        return int(proc.returncode)
+    finally:
+        ssh.close()
+
+
+def cli_shell(*, cwd: str = "", cadence: bool = False, shell: str = "") -> int:
+    """Open an interactive Linux PTY terminal on the IC server over Relay (pure Python)."""
+    from virtuoso_bridge.transport.relay_backend import resolve_relay_settings, run_python_pty_shell
+
+    _load_cli_env()
+    settings = resolve_relay_settings(profile=_CLI_PROFILE[0])
+    return run_python_pty_shell(
+        settings,
+        cwd=cwd,
+        shell=shell,
+        source_cadence_env=cadence,
+    )
+
+
+def cli_devices(*, json_output: bool = False) -> int:
+    """List online Relay EDA agents."""
+    import json as _json
+    from virtuoso_bridge.transport.relay_backend import RelaySessionBackend, resolve_relay_settings
+
+    _load_cli_env()
+    settings = resolve_relay_settings(profile=_CLI_PROFILE[0])
+    backend = RelaySessionBackend(host=settings.device_id or "vbr-relay", settings=settings)
+    try:
+        devs = backend.list_devices()
+    finally:
+        backend.close()
+    if json_output:
+        print(_json.dumps(devs, indent=2, ensure_ascii=False))
+        return 0
+    if not devs:
+        print("No online Relay devices.")
+        return 0
+    print(f"{'DEVICE_ID':<20} {'USER':<12} {'HOST':<16} {'INST':<6} {'TERM':<6} {'SPECTRE'}")
+    for d in devs:
+        uname = d.get("username") or d.get("user", "")
+        hname = d.get("hostname") or d.get("host", "")
+        spbin = d.get("spectre_bin") or d.get("spectre_path", "")
+        print(
+            f"{d.get('device_id',''):<20} {uname:<12} {hname:<16} "
+            f"{len(d.get('instances') or []):<6} {str(d.get('allow_terminal', False)):<6} {spbin}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="virtuoso-bridge")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -2602,6 +2687,56 @@ def build_parser() -> argparse.ArgumentParser:
     sp_visio.add_argument("--env", default=None,
                           help="Explicit .env file path (highest priority)")
 
+    sp_exec = subparsers.add_parser(
+        "exec",
+        help="Execute a command on the IC server terminal (SSH, Relay, or local)")
+    sp_exec.add_argument("cmd", nargs="+",
+                         help="Shell command to execute on the IC server")
+    sp_exec.add_argument("--cwd", default="",
+                         help="Working directory on the IC server")
+    sp_exec.add_argument("--cadence", action="store_true",
+                         help="Source VB_CADENCE_CSHRC before running the command")
+    sp_exec.add_argument("--timeout", type=int, default=60,
+                         help="Command timeout in seconds (default 60)")
+    sp_exec.add_argument("-p", "--profile", default=None,
+                         help="Connection profile")
+    sp_exec.add_argument("--env", default=None,
+                         help="Explicit .env file path (highest priority)")
+
+    sp_shell = subparsers.add_parser(
+        "shell",
+        help="Open an interactive remote Linux PTY terminal on the IC server over Relay")
+    sp_shell.add_argument("--cwd", default="",
+                          help="Initial working directory on the IC server")
+    sp_shell.add_argument("--cadence", action="store_true",
+                          help="Source Cadence environment on login")
+    sp_shell.add_argument("--shell", default="",
+                          help="Remote shell binary (default /bin/bash)")
+    sp_shell.add_argument("-p", "--profile", default=None,
+                          help="Connection profile")
+    sp_shell.add_argument("--env", default=None,
+                          help="Explicit .env file path (highest priority)")
+
+    sp_devices = subparsers.add_parser(
+        "devices",
+        help="List online Relay EDA agents (when VB_SSH_BACKEND=relay)")
+    sp_devices.add_argument("--json", action="store_true",
+                            help="Output JSON")
+    sp_devices.add_argument("-p", "--profile", default=None,
+                            help="Connection profile")
+    sp_devices.add_argument("--env", default=None,
+                            help="Explicit .env file path (highest priority)")
+
+    sp_rserver = subparsers.add_parser(
+        "relay-server",
+        help="Run the built-in HTTPS/WSS Relay Server (run `-- --help` for options)")
+    sp_rserver.add_argument("relay_args", nargs=argparse.REMAINDER)
+
+    sp_ragent = subparsers.add_parser(
+        "relay-agent",
+        help="Run the outbound Relay Agent on an IC server (run `-- --help` for options)")
+    sp_ragent.add_argument("relay_args", nargs=argparse.REMAINDER)
+
     # Every command accepts --verbose after its name too; SUPPRESS keeps a
     # subcommand's default from overwriting a top-level --verbose.
     verbose_help = "Print each SSH/scp command on stderr (also VB_VERBOSE=1)"
@@ -2682,6 +2817,18 @@ def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
         from virtuoso_bridge.mcp_server import main as serve_mcp
         serve_mcp()
         return 0
+    if args.command == "relay-server":
+        from virtuoso_bridge.transport.relay_server import main as run_relay_server
+        r_args = list(getattr(args, "relay_args", []) or [])
+        if r_args and r_args[0] == "--":
+            r_args = r_args[1:]
+        return int(run_relay_server(r_args))
+    if args.command == "relay-agent":
+        from virtuoso_bridge.transport.relay_agent import main as run_relay_agent
+        r_args = list(getattr(args, "relay_args", []) or [])
+        if r_args and r_args[0] == "--":
+            r_args = r_args[1:]
+        return int(run_relay_agent(r_args))
     if args.command == "sos" and getattr(args, "json", False):
         import sys
         from contextlib import redirect_stdout
@@ -2805,6 +2952,20 @@ def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
             doc_roots=getattr(args, "doc_root", []),
             json_output=getattr(args, "json", False),
         ),
+        "exec": lambda: cli_exec(
+            cmd=" ".join(getattr(args, "cmd", []) or []).strip(),
+            cwd=getattr(args, "cwd", ""),
+            cadence=getattr(args, "cadence", False),
+            timeout=getattr(args, "timeout", 60),
+        ),
+        "shell": lambda: cli_shell(
+            cwd=getattr(args, "cwd", ""),
+            cadence=getattr(args, "cadence", False),
+            shell=getattr(args, "shell", ""),
+        ),
+        "devices": lambda: cli_devices(
+            json_output=getattr(args, "json", False),
+        ),
     }
     screenshot_target = getattr(args, "target", None)
     if screenshot_target is not None:
@@ -2832,3 +2993,7 @@ _SCREENSHOT_OUTPUT: list[str | None] = [None]
 
 def _get_cli_profile() -> str | None:
     return _CLI_PROFILE[0]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

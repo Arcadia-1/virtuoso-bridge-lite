@@ -314,7 +314,7 @@ def _identity_looks_like_ssh_tunnel(
         return False
     if "image" in identity:
         exe = Path(str(identity.get("image") or "").replace("\\", "/")).name.lower()
-        return exe in ("ssh.exe", "ssh")
+        return exe in ("ssh.exe", "ssh", "vbr.exe", "vbr")
     command = str(identity.get("command") or "")
     argv0 = str(identity.get("argv0") or "")
     try:
@@ -326,6 +326,10 @@ def _identity_looks_like_ssh_tunnel(
         exe_candidates.append(Path(argv0.lstrip("-").replace("\\", "/")).name.lower())
     if tokens:
         exe_candidates.append(Path(tokens[0].lstrip("-").replace("\\", "/")).name.lower())
+    if any(exe in ("vbr", "vbr.exe") for exe in exe_candidates) and "connect" in tokens:
+        return True
+    if "virtuoso_bridge.transport.relay_backend" in command and "--tunnel" in tokens:
+        return True
     if not any(exe in ("ssh", "ssh.exe") for exe in exe_candidates):
         return False
     has_no_cmd = "-N" in tokens
@@ -451,6 +455,8 @@ def ssh_backend_env_from_os(
         profile = resolve_profile(profile)
 
     backend = _profile_or_global_ssh_setting("VB_SSH_BACKEND", profile) or None
+    if not backend and _profile_or_global_ssh_setting("VB_RELAY_URL", profile):
+        backend = "relay"
     raw_max_sessions = _profile_or_global_ssh_setting(
         "VB_SSH_MAX_SESSIONS",
         profile,
@@ -634,10 +640,12 @@ class SSHRunner:
         self._connect_timeout = connect_timeout
         self._verbose = verbose
 
-        selected_backend = (backend or os.environ.get("VB_SSH_BACKEND", "openssh")).strip().lower()
-        if selected_backend not in ("openssh", "paramiko"):
+        selected_backend = (backend or os.environ.get("VB_SSH_BACKEND", "")).strip().lower()
+        if not selected_backend:
+            selected_backend = "relay" if os.environ.get("VB_RELAY_URL", "").strip() else "openssh"
+        if selected_backend not in ("openssh", "paramiko", "relay"):
             raise ValueError(
-                f"Unsupported SSH backend {selected_backend!r}; expected 'openssh' or 'paramiko'."
+                f"Unsupported SSH backend {selected_backend!r}; expected 'openssh', 'paramiko', or 'relay'."
             )
         self._backend = selected_backend
         if max_sessions is None:
@@ -686,7 +694,7 @@ class SSHRunner:
         # connection with mux off.  Users who need both features can still
         # set VB_DISABLE_CONTROL_MASTER=1 to trade mux for persistent-shell
         # on Windows.
-        if self._backend == "paramiko":
+        if self._backend in ("paramiko", "relay"):
             self._persistent_shell_enabled = False
         elif os.name == "nt":
             self._persistent_shell_enabled = (
@@ -720,6 +728,7 @@ class SSHRunner:
         self._last_tunnel_stderr: str = ""
 
         self._paramiko_backend: Any | None = None
+        self._relay_backend: Any | None = None
         if self._backend == "paramiko":
             from virtuoso_bridge.transport.paramiko_backend import ParamikoSessionBackend
 
@@ -735,6 +744,17 @@ class SSHRunner:
                 max_sessions=max_sessions,
                 proxy_url=self._proxy_url,
             )
+        elif self._backend == "relay":
+            from virtuoso_bridge.transport.relay_backend import RelaySessionBackend
+
+            self._relay_backend = RelaySessionBackend(
+                host=host,
+                user=user,
+                connect_timeout=connect_timeout,
+                max_sessions=max_sessions,
+            )
+            # Reuse the identical 7-method session backend delegation path.
+            self._paramiko_backend = self._relay_backend
 
     @property
     def host(self) -> str:
@@ -775,29 +795,35 @@ class SSHRunner:
         if remote_port is None:
             remote_port = port
 
-        cmd: list[str] = [self._ssh_cmd]
-        # A long-lived forward must own its own ssh process.  Attaching it to
-        # a command-session ControlMaster makes the local listener disappear
-        # when that master is retired (observed with macOS + ProxyJump after a
-        # successful initial health check).  Explicit ``none`` also overrides
-        # multiplexing enabled in ~/.ssh/config.
-        cmd += self._common_ssh_options(control_master=False)
-        cmd += [
-            "-o", "ControlMaster=no",
-            "-o", "ControlPath=none",
-            "-o", "ControlPersist=no",
-        ]
-        cmd += [
-            "-o", "ExitOnForwardFailure=yes",
-            "-N",
-            "-L", f"{port}:127.0.0.1:{remote_port}",
-        ]
-        if self._user:
-            cmd.append(f"{self._user}@{self._host}")
+        popen_env: dict[str, str] | None = None
+        if self._relay_backend is not None:
+            cmd = self._relay_backend.build_port_forward_cmd(port, remote_port)
+            popen_env = self._relay_backend.port_forward_env()
+            logger.info("Starting VBR Relay tunnel: %s", " ".join(cmd))
         else:
-            cmd.append(self._host)
+            cmd = [self._ssh_cmd]
+            # A long-lived forward must own its own ssh process.  Attaching it to
+            # a command-session ControlMaster makes the local listener disappear
+            # when that master is retired (observed with macOS + ProxyJump after a
+            # successful initial health check).  Explicit ``none`` also overrides
+            # multiplexing enabled in ~/.ssh/config.
+            cmd += self._common_ssh_options(control_master=False)
+            cmd += [
+                "-o", "ControlMaster=no",
+                "-o", "ControlPath=none",
+                "-o", "ControlPersist=no",
+            ]
+            cmd += [
+                "-o", "ExitOnForwardFailure=yes",
+                "-N",
+                "-L", f"{port}:127.0.0.1:{remote_port}",
+            ]
+            if self._user:
+                cmd.append(f"{self._user}@{self._host}")
+            else:
+                cmd.append(self._host)
 
-        logger.info("Starting SSH tunnel: %s", " ".join(cmd))
+            logger.info("Starting SSH tunnel: %s", " ".join(cmd))
         if self._verbose:
             print(f"[cmd] {' '.join(cmd)}", file=sys.stderr, flush=True)
 
@@ -819,6 +845,7 @@ class SSHRunner:
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=stderr_fh,
+                        env=popen_env,
                         **_windows_no_window_kwargs(detached=True, new_process_group=True),
                     )
             except Exception:
@@ -881,6 +908,7 @@ class SSHRunner:
                     "stdout": subprocess.DEVNULL,
                     "start_new_session": True,
                     "stderr": stderr_fh,
+                    "env": popen_env,
                 }
                 proc = subprocess.Popen(cmd, **popen_kwargs)
         except Exception:

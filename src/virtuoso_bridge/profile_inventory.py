@@ -13,7 +13,16 @@ from virtuoso_bridge.transport.remote_roles import HOST_ROLE_FALLBACKS, remote_h
 
 
 _HOST_KEYS = set(HOST_ROLE_FALLBACKS["daemon_host"])
-_CONNECTION_KEYS = _HOST_KEYS | {"VB_REMOTE_USER", "VB_REMOTE_PORT", "VB_LOCAL_PORT", "VB_JUMP_HOST", "VB_JUMP_USER"}
+_CONNECTION_KEYS = _HOST_KEYS | {
+    "VB_REMOTE_USER",
+    "VB_REMOTE_PORT",
+    "VB_LOCAL_PORT",
+    "VB_JUMP_HOST",
+    "VB_JUMP_USER",
+    "VB_SSH_BACKEND",
+    "VB_RELAY_URL",
+    "VB_RELAY_DEVICE",
+}
 _GLOBAL_FIELDS = {
     "process": "VB_PROCESS",
     "process_version": "VB_PROCESS_VERSION",
@@ -73,7 +82,7 @@ def list_profiles(*, env_file: str | Path | None = None) -> list[dict[str, Any]]
         roles = remote_host_roles_from_os(profile, load=False, environ=values)
         row: dict[str, Any] = {"profile": profile, "runtime_verified": False}
         for role, keys in HOST_ROLE_FALLBACKS.items():
-            row[role] = get(role, *keys)
+            row[role] = get(role, *keys) or getattr(roles, role)
         row["host"] = roles.daemon_host
         sources["host"] = dict(sources["daemon_host"])
         row["user"] = get("user", "VB_REMOTE_USER")

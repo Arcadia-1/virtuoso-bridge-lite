@@ -40,6 +40,8 @@ virtuoso-bridge status
 
 Setup, configuration, CLI reference and architecture are in the
 **[guide](https://virtuoso-bridge.tokenzhang.com/guide/)**. Coding agents start with [AGENTS.md](AGENTS.md).
+For restricted Linux EDA servers without SSH, inbound ports, or root access, see
+**[Relay Mode (`VB_SSH_BACKEND=relay`)](docs/relay-mode.md)**.
 Automatic sessions are opt-in: set `VB_AUTO_SESSIONS=1` and optionally
 `VB_REMOTE_WORK_DIR=/projects/example` to discover a registered daemon using an
 OS-assigned port. A working directory alone keeps the legacy fixed-port mode.

@@ -59,15 +59,18 @@ def discover_workspace_env_path(*, cwd: Path | None = None) -> Path | None:
             "VB_DEPLOY_HOST",
             "VB_DAEMON_HOST",
             "VB_SPECTRE_HOST",
+            "VB_RELAY_URL",
+            "VB_RELAY_DEVICE",
         )
-        if any(key in text for key in host_keys) or "VB_LOCAL_PORT" in text or "VB_PROFILE" in text:
+        if any(key in text for key in host_keys) or "VB_LOCAL_PORT" in text or "VB_PROFILE" in text or "VB_SSH_BACKEND" in text:
             return candidate
     return None
 
 
 def resolve_env_path(explicit: str | Path | None = None, *, cwd: Path | None = None) -> Path | None:
     base_cwd = (cwd or Path.cwd()).resolve()
-    requested = explicit if explicit is not None else _RUNTIME_ENV_FILE
+    env_override = os.environ.get("VB_ENV_FILE", "").strip() or None
+    requested = explicit if explicit is not None else (_RUNTIME_ENV_FILE or env_override)
     if requested is not None:
         env_path = _normalize_env_path(requested, cwd=base_cwd)
         if not env_path.is_file():

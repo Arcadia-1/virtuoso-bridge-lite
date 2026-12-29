@@ -290,6 +290,28 @@ def _tool_defs() -> list[dict]:
              "lib": {"type": "string", "minLength": 1, "maxLength": 200}},
           "required": ["lib"], "additionalProperties": False},
          {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}),
+        ("terminal_exec", "Execute an authorized shell command on the IC Linux server via the configured bridge transport (Relay, SSH, or local). Returns concise plain-text output plus structured metadata.",
+         {"type": "object", "properties": {
+             "command": {"type": "string", "minLength": 1, "maxLength": 16000},
+             "cwd": {"type": "string", "maxLength": 1000, "default": ""},
+             "source_cadence_env": {"type": "boolean", "default": False},
+             "timeout": {"type": "integer", "minimum": 1, "maximum": 1800, "default": 60}},
+          "required": ["command"], "additionalProperties": False},
+         {"destructiveHint": True, "idempotentHint": False, "openWorldHint": True}),
+        ("download_file", "Download one file from the remote IC server to a local path inside allowed roots via the configured bridge transport (Relay chunked transfer, SSH, or local copy). Supports text and binary files.",
+         {"type": "object", "properties": {
+             "remote_path": {"type": "string", "minLength": 1, "maxLength": 1000},
+             "local_path": {"type": "string", "minLength": 1, "maxLength": 500},
+             "timeout": {"type": "integer", "minimum": 5, "maximum": 600, "default": 120}},
+          "required": ["remote_path", "local_path"], "additionalProperties": False},
+         {"destructiveHint": False, "idempotentHint": True, "openWorldHint": True}),
+        ("upload_file", "Upload one local file inside allowed roots to the remote IC server via the configured bridge transport (Relay chunked transfer, SSH, or local copy). Supports text and binary files.",
+         {"type": "object", "properties": {
+             "local_path": {"type": "string", "minLength": 1, "maxLength": 500},
+             "remote_path": {"type": "string", "minLength": 1, "maxLength": 1000},
+             "timeout": {"type": "integer", "minimum": 5, "maximum": 600, "default": 120}},
+          "required": ["local_path", "remote_path"], "additionalProperties": False},
+         {"destructiveHint": False, "idempotentHint": True, "openWorldHint": True}),
         ("test_results", "Read scalar results from an explicit Maestro session and history. For waveform values use read_waveform.",
          {"type": "object", "properties": {
              "session": {"type": "string", "minLength": 1, "maxLength": 200},
@@ -424,8 +446,8 @@ def _tool_defs() -> list[dict]:
          {"type": "object", "properties": {
              "target": {"type": "string", "maxLength": 60, "default": "current",
                         "description": "ciw, current, view name such as schematic, or window number"},
-             "out": {"type": "string", "maxLength": 500, "default": "preview/shots",
-                     "description": "Local dir for the PNG"}},
+             "out": {"type": "string", "maxLength": 500,
+                     "description": "Local dir for the PNG (defaults to VB_WORK_DIR/shots when VB_WORK_DIR is set, else preview/shots)"}},
           "required": [], "additionalProperties": False},
          {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}),
         ("simulate_many", "Run a fixed batch of netlists in parallel. Long job.",
@@ -489,9 +511,47 @@ def _eval_skill(expr: str, timeout: int):
     return _client().execute_skill(expr, timeout=timeout, retry_connect=False)
 
 
+def _cached_client_pid(client) -> int | None:
+    caps = getattr(client, "_daemon_caps", None)
+    if isinstance(caps, dict):
+        pid = caps.get("virtuoso_pid")
+        if isinstance(pid, int) and pid > 0:
+            return pid
+    rpid = getattr(client, "_remote_virtuoso_pid", None)
+    if isinstance(rpid, int) and rpid > 0:
+        return rpid
+    return None
+
+
+def _parse_status_virtuoso_pid(output: str) -> int | None:
+    import re
+    m = re.search(r"Virtuoso PID:\s*(\d+)", output or "")
+    return int(m.group(1)) if m else None
+
+
+def _reset_cached_client() -> bool:
+    with _CLIENT_LOCK:
+        obj = _CLIENT["obj"]
+        if obj is None:
+            return False
+        _CLIENT["obj"] = None
+        _CLIENT["at"] = 0.0
+    _close_quietly(obj)
+    return True
+
+
+def _is_pre_exec_instance_mismatch(text: str) -> bool:
+    low = (text or "").lower()
+    return "daemon_instance mismatch" in low and "request was not executed" in low
+
+
 def _bridge_result(result) -> dict:
     """Preserve the bridge outcome, diagnostics and original request handle."""
     payload = result.model_dump(mode="json")
+    if not result.ok:
+        errs = payload.get("errors") or []
+        if any(_is_pre_exec_instance_mismatch(str(e)) for e in errs):
+            _reset_cached_client()
     if len(payload.get("output", "")) > TEXT_LIMIT:
         payload["output"] = payload["output"][:TEXT_LIMIT]
         payload["output_truncated"] = True
@@ -510,6 +570,8 @@ def _exception_result(exc: Exception) -> dict:
     result = getattr(exc, "result", None)
     if result is not None and hasattr(result, "model_dump"):
         return _bridge_result(result)
+    if _is_pre_exec_instance_mismatch(str(exc)):
+        _reset_cached_client()
     response = _tool_error("%s: %s" % (type(exc).__name__, str(exc)))
     response["structuredContent"] = {
         "outcome": "unknown", "diagnostic": str(exc),
@@ -548,17 +610,46 @@ def _impl_skill_load(a: dict) -> dict:
 def _impl_bridge_status(a: dict) -> dict:
     result = _bridge_command("status")
     output = ((result.stdout or "") + (result.stderr or "")).strip()
-    response = _text_result(output, {"returncode": result.returncode, "output": output})
+    reported_pid = _parse_status_virtuoso_pid(output)
+    client_reset = False
+    with _CLIENT_LOCK:
+        obj = _CLIENT["obj"]
+        should_reset = False
+        if obj is not None:
+            cached_pid = _cached_client_pid(obj)
+            if reported_pid is not None and (cached_pid is None or cached_pid != reported_pid):
+                should_reset = True
+            elif result.returncode != 0 and "no saved connection" in output.lower():
+                should_reset = True
+        if should_reset:
+            _CLIENT["obj"] = None
+            _CLIENT["at"] = 0.0
+            client_reset = True
+    if client_reset:
+        _close_quietly(obj)
+    payload = {"returncode": result.returncode, "output": output}
+    if reported_pid is not None:
+        payload["virtuoso_pid"] = reported_pid
+    if client_reset:
+        payload["client_reset"] = True
+    response = _text_result(output, payload)
     if result.returncode:
         response["isError"] = True
     return response
 
 
+def _bridge_cli_prefix() -> list[str]:
+    exe = Path(sys.executable).with_name(
+        "virtuoso-bridge.exe" if sys.platform == "win32" else "virtuoso-bridge"
+    )
+    if exe.is_file():
+        return [str(exe)]
+    return [sys.executable, "-m", "virtuoso_bridge.cli"]
+
+
 def _bridge_command(command: str):
     import subprocess
-    executable = str(Path(sys.executable).with_name(
-        "virtuoso-bridge.exe" if sys.platform == "win32" else "virtuoso-bridge"))
-    return subprocess.run([executable, command], capture_output=True,
+    return subprocess.run([*_bridge_cli_prefix(), command], capture_output=True,
                           text=True, timeout=300)
 
 
@@ -576,12 +667,23 @@ def _impl_bridge_start(a: dict) -> dict:
     output = ((result.stdout or "") + (result.stderr or "")).strip()
     if result.returncode:
         return _tool_error("Bridge setup failed: " + output)
+    reported_pid = _parse_status_virtuoso_pid(output)
     with _CLIENT_LOCK:
         obj = _CLIENT["obj"]
-        if obj is not None and (
-            getattr(obj, "_daemon_token", None) is None
-            or getattr(obj, "_daemon_caps", None) is None
-        ):
+        should_reset = False
+        if obj is not None:
+            if (
+                getattr(obj, "_daemon_token", None) is None
+                or getattr(obj, "_daemon_caps", None) is None
+            ):
+                should_reset = True
+            else:
+                cached_pid = _cached_client_pid(obj)
+                if reported_pid is not None and cached_pid is not None and reported_pid != cached_pid:
+                    should_reset = True
+                elif "starting tunnel" in output.lower() and cached_pid is not None:
+                    should_reset = True
+        if should_reset:
             _CLIENT["obj"] = None
             _CLIENT["at"] = 0.0
             _close_quietly(obj)
@@ -1566,9 +1668,7 @@ def _impl_skill_info(a: dict) -> dict:
 def _impl_snapshot(a: dict) -> dict:
     import subprocess
     out = _safe_out_dir(a.get("out"), "snapshot_out")
-    cmd = [str(Path(sys.executable).with_name(
-        "virtuoso-bridge.exe" if sys.platform == "win32" else "virtuoso-bridge")),
-        "snapshot", "-o", str(out)]
+    cmd = [*_bridge_cli_prefix(), "snapshot", "-o", str(out)]
     if a.get("history"):
         cmd += ["--history", a["history"]]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_SNAPSHOT)
@@ -1580,6 +1680,7 @@ def _impl_snapshot(a: dict) -> dict:
 
 
 def _impl_screenshot(a: dict) -> dict:
+    import os as _os
     import re
     target = a.get("target") or "current"
     if not isinstance(target, str) or not re.fullmatch(
@@ -1587,7 +1688,12 @@ def _impl_screenshot(a: dict) -> dict:
         raise ValueError("target must be a window number or simple view name")
     if isinstance(target, str) and target.isdecimal():
         target = int(target)
-    out = _safe_out_dir(a.get("out"), "preview/shots")
+    default_out = (
+        str(_work_dir() / "shots")
+        if (_os.environ.get("VB_WORK_DIR") or "").strip()
+        else "preview/shots"
+    )
+    out = _safe_out_dir(a.get("out"), default_out)
     result = _client().screenshot(output=out, target=target, timeout=120)
     if not result.ok:
         return _bridge_result(result)
@@ -1641,9 +1747,187 @@ def _impl_doc_search(a: dict) -> dict:
     return _text_result(json.dumps(result, default=str)[:TEXT_LIMIT], result)
 
 
+def _validate_remote_path(path: str) -> str:
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("remote_path must be a non-empty string")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+        raise ValueError("remote_path contains invalid control characters")
+    return path
+
+
+def _impl_terminal_exec(a: dict) -> dict:
+    import os as _os
+    import shlex as _shlex
+    import subprocess as _sub
+    from virtuoso_bridge.cadence_env import CadenceEnvironment
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    cmd = str(a["command"])
+    cwd = str(a.get("cwd") or "").strip()
+    timeout = int(a.get("timeout", 60))
+    if cwd:
+        cmd = f"cd {_shlex.quote(cwd)} && {cmd}"
+    if a.get("source_cadence_env"):
+        cshrc = _os.environ.get("VB_CADENCE_CSHRC", "").strip()
+        shell = _os.environ.get("VB_CADENCE_ENV_SHELL", "sh").strip() or "sh"
+        if cshrc:
+            cmd = CadenceEnvironment(cshrc, shell=shell).wrap(cmd)
+    ssh = SSHClient.from_env(keep_remote_files=True)
+    try:
+        runner = ssh.ssh_runner
+        if runner is not None:
+            res = runner.run_command(cmd, timeout=timeout)
+            rc, stdout_raw, stderr_raw, backend_name = (
+                int(res.returncode), str(res.stdout or ""), str(res.stderr or ""), str(runner.backend)
+            )
+        else:
+            proc = _sub.run(["sh", "-c", cmd], capture_output=True, text=True, timeout=timeout)
+            rc, stdout_raw, stderr_raw, backend_name = (
+                int(proc.returncode), str(proc.stdout or ""), str(proc.stderr or ""), "local"
+            )
+    finally:
+        try:
+            ssh.close()
+        except Exception:
+            pass
+
+    stdout_bytes = len(stdout_raw.encode("utf-8", "replace"))
+    stderr_bytes = len(stderr_raw.encode("utf-8", "replace"))
+    max_stdout = TEXT_LIMIT
+    max_stderr = 4000
+    stdout_truncated = len(stdout_raw) > max_stdout
+    stderr_truncated = len(stderr_raw) > max_stderr
+    stdout_val = stdout_raw[:max_stdout] if stdout_truncated else stdout_raw
+    stderr_val = stderr_raw[:max_stderr] if stderr_truncated else stderr_raw
+
+    payload = {
+        "returncode": rc,
+        "backend": backend_name,
+        "stdout": stdout_val,
+        "stderr": stderr_val,
+        "stdout_bytes": stdout_bytes,
+        "stderr_bytes": stderr_bytes,
+        "stdout_truncated": stdout_truncated,
+        "stderr_truncated": stderr_truncated,
+    }
+
+    parts: list[str] = []
+    if rc != 0:
+        parts.append(f"[exit={rc}]")
+    if stdout_val:
+        parts.append(stdout_val.rstrip("\r\n"))
+    if stderr_val:
+        parts.append(f"--- stderr ---\n{stderr_val.rstrip()}")
+    if not parts:
+        parts.append("(no output)")
+    if stdout_truncated or stderr_truncated:
+        notes = []
+        if stdout_truncated:
+            notes.append(f"stdout {stdout_bytes} bytes")
+        if stderr_truncated:
+            notes.append(f"stderr {stderr_bytes} bytes")
+        parts.append(f"[truncated: {', '.join(notes)}; use download_file for full output]")
+
+    display = "\n".join(parts)
+    if len(display) > TEXT_LIMIT:
+        footer = f"\n[truncated: stdout {stdout_bytes} bytes; use download_file for full output]"
+        display = display[: max(0, TEXT_LIMIT - len(footer))] + footer
+    return _text_result(display, payload)
+
+
+def _impl_download_file(a: dict) -> dict:
+    import shutil as _shutil
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    remote_path = _validate_remote_path(a["remote_path"])
+    local_p = _safe_path(a["local_path"], must_exist=False)
+    if local_p.exists() and local_p.is_dir():
+        raise ValueError("local_path must be a file path, not a directory: %s" % a["local_path"])
+    timeout = int(a.get("timeout", 120))
+    local_p.parent.mkdir(parents=True, exist_ok=True)
+
+    ssh = SSHClient.from_env(keep_remote_files=True)
+    try:
+        if ssh.ssh_runner is not None:
+            res = ssh.download_file(remote_path, local_p, timeout=timeout)
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "download failed").strip()
+                return _tool_error("download_file failed: %s" % detail)
+        else:
+            src = _safe_path(remote_path, must_exist=True)
+            if not src.is_file():
+                raise ValueError("remote_path is not a regular file: %s" % remote_path)
+            _shutil.copy2(src, local_p)
+    finally:
+        try:
+            ssh.close()
+        except Exception:
+            pass
+
+    if not local_p.is_file():
+        return _tool_error("download_file reported success but local file not found: %s" % local_p)
+    data = local_p.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    payload = {
+        "remote_path": remote_path,
+        "local_path": str(local_p),
+        "bytes": len(data),
+        "sha256": digest,
+    }
+    return _text_result(
+        "downloaded %s -> %s (%d bytes)" % (remote_path, local_p, len(data)),
+        payload,
+    )
+
+
+def _impl_upload_file(a: dict) -> dict:
+    import shutil as _shutil
+    from virtuoso_bridge.transport.tunnel import SSHClient
+
+    local_p = _safe_path(a["local_path"], must_exist=True)
+    if not local_p.is_file():
+        raise ValueError("local_path is not a regular file: %s" % a["local_path"])
+    remote_path = _validate_remote_path(a["remote_path"])
+    timeout = int(a.get("timeout", 120))
+
+    data = local_p.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+
+    ssh = SSHClient.from_env(keep_remote_files=True)
+    try:
+        if ssh.ssh_runner is not None:
+            res = ssh.upload_file(local_p, remote_path, timeout=timeout)
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "upload failed").strip()
+                return _tool_error("upload_file failed: %s" % detail)
+        else:
+            dst = _safe_path(remote_path, must_exist=False)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            _shutil.copy2(local_p, dst)
+    finally:
+        try:
+            ssh.close()
+        except Exception:
+            pass
+
+    payload = {
+        "local_path": str(local_p),
+        "remote_path": remote_path,
+        "bytes": len(data),
+        "sha256": digest,
+    }
+    return _text_result(
+        "uploaded %s -> %s (%d bytes)" % (local_p, remote_path, len(data)),
+        payload,
+    )
+
+
 IMPL["search_docs"] = _impl_doc_search
 IMPL["list_libraries"] = _impl_library_list
 IMPL["list_cells"] = _impl_cell_list
+IMPL["terminal_exec"] = _impl_terminal_exec
+IMPL["download_file"] = _impl_download_file
+IMPL["upload_file"] = _impl_upload_file
 
 
 # Old names keep working but are hidden from tools/list. Every rename
