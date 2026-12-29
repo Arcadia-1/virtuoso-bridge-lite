@@ -29,6 +29,8 @@ Cadence Virtuoso (Headed GUI or Headless) & Spectre
    - If Virtuoso restarted on the IC server (e.g., after switching PDK) and returns `AuthError: daemon_instance mismatch`, call `status` once to re-bind to the new Virtuoso PID.
 2. **Manage the remote IC server without SSH**:
    - Use MCP `terminal_exec(command=..., cwd=..., timeout=...)` or CLI `virtuoso-bridge exec --env <profile.env> "..."`.
+   - For jobs longer than ~2 minutes (MCP clients often enforce a ~180 s hard timeout per synchronous tool call), launch detached (`nohup ... > run.log 2>&1 < /dev/null & echo $!`) and poll PID/logs with short `terminal_exec` calls.
+   - Prefer multi-line heredocs (`python3 - <<'PY' ... PY`) over one-line `python3 -c "..."` on servers where `python3` may be an EDA vendor shell wrapper.
    - For an interactive terminal, use `virtuoso-bridge shell --env <profile.env>`.
    - To launch or switch PDK in Virtuoso remotely (default headed GUI on active X11/Xvnc desktop, auto-fallback to headless):
      `~/.virtuoso-bridge/relay/start_virtuoso.sh --pdk <pdk_dir_name>` (or `--headless`), then call `status`.

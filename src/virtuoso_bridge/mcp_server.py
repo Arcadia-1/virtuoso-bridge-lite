@@ -290,7 +290,7 @@ def _tool_defs() -> list[dict]:
              "lib": {"type": "string", "minLength": 1, "maxLength": 200}},
           "required": ["lib"], "additionalProperties": False},
          {"readOnlyHint": True, "idempotentHint": True, "openWorldHint": False}),
-        ("terminal_exec", "Execute an authorized shell command on the IC Linux server via the configured bridge transport (Relay, SSH, or local). Returns concise plain-text output plus structured metadata.",
+        ("terminal_exec", "Execute an authorized shell command on the IC Linux server via the configured bridge transport (Relay, SSH, or local). Returns concise plain-text output plus structured metadata. For jobs exceeding ~2 minutes (MCP client timeout), start detached with nohup ... > log 2>&1 < /dev/null & echo $! and poll logs.",
          {"type": "object", "properties": {
              "command": {"type": "string", "minLength": 1, "maxLength": 16000},
              "cwd": {"type": "string", "maxLength": 1000, "default": ""},
@@ -2252,7 +2252,23 @@ def handle(req: dict):
             _reply(rid, None, _rpc_error(-32603, "%s: %s" % (type(exc).__name__, str(exc)[:500])))
 
 
+def _configure_utf8_stdio() -> None:
+    """Force UTF-8 on stdio streams (MCP JSON-RPC requires UTF-8 even on Windows GBK locales)."""
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            stream.reconfigure(
+                encoding="utf-8",
+                errors="replace" if name == "stderr" else "strict",
+            )
+        except Exception:
+            pass
+
+
 def main() -> None:
+    _configure_utf8_stdio()
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     _load_bridge_env()
     for line in sys.stdin:

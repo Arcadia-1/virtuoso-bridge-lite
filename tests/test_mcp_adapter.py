@@ -1097,3 +1097,51 @@ def test_bridge_status_and_startup_reset_stale_cached_client_on_pid_change(monke
     mcp._bridge_result(mismatch_res)
     stale_client.close.assert_called_once_with()
     assert mcp._CLIENT['obj'] is None
+
+
+def test_mcp_stdio_utf8_handles_non_ascii_paths_over_raw_bytes(tmp_path):
+    """MCP JSON-RPC mandates UTF-8 over stdio even on non-UTF-8 locales (e.g. Windows cp936)."""
+    import os as _os
+
+    root = tmp_path / '中文目录' / 'work_dir'
+    root.mkdir(parents=True)
+    src = root / '测试输入.txt'
+    dst = root / '测试输出.txt'
+    src.write_bytes(b'hello-utf8-path-\x00\xff')
+
+    env_file = tmp_path / 'utf8_test.env'
+    env_file.write_text(f'VB_REMOTE_HOST=localhost\nVB_SAFE_ROOTS={root}\n', encoding='utf-8')
+
+    env = dict(_os.environ)
+    env.pop('PYTHONUTF8', None)
+    env.pop('PYTHONIOENCODING', None)
+    env['PYTHONPATH'] = str(ROOT / 'src')
+    env['VB_ENV_FILE'] = str(env_file)
+
+    req = {
+        'jsonrpc': '2.0',
+        'id': 1,
+        'method': 'tools/call',
+        'params': {
+            'name': 'upload_file',
+            'arguments': {
+                'local_path': str(src),
+                'remote_path': str(dst),
+            },
+        },
+    }
+    raw_in = (json.dumps(req, ensure_ascii=False) + '\n').encode('utf-8')
+    proc = subprocess.run(
+        CLI,
+        input=raw_in,
+        capture_output=True,
+        timeout=20,
+        cwd=ROOT,
+        env=env,
+    )
+    assert proc.returncode == 0, proc.stderr.decode('utf-8', 'replace')
+    resp = json.loads(proc.stdout.decode('utf-8').splitlines()[0])
+    assert not resp['result'].get('isError'), resp
+    assert dst.read_bytes() == b'hello-utf8-path-\x00\xff'
+    assert resp['result']['structuredContent']['local_path'] == str(src.resolve())
+
