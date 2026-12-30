@@ -497,10 +497,13 @@ def _parse_psf_swept_data(
         else:
             signal_state[key] = value  # type: ignore[assignment]
 
-    # Snapshot at the last time step
-    if time_values:
-        for name in signal_series:
-            signal_series[name].append(signal_state.get(name, _MISSING))
+    # A declared sweep without any axis samples is not a dataset.
+    if not time_values:
+        return {}
+
+    # Snapshot at the last time step.
+    for name in signal_series:
+        signal_series[name].append(signal_state.get(name, _MISSING))
 
     data: dict[str, list[float | complex]] = {sweep_var: time_values}
     data.update(signal_series)
