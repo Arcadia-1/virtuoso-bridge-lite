@@ -676,6 +676,7 @@ pre .comment {
   background: #eceff4;
   color: var(--ink);
   font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 .compare {
   width: 100%;
