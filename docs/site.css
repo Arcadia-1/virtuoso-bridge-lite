@@ -669,6 +669,10 @@ pre .comment {
   text-decoration-color: #9fcbc7;
   text-underline-offset: 3px;
 }
+.page p,
+.page li {
+  overflow-wrap: anywhere;
+}
 .page p code,
 .page li code {
   padding: 1px 5px;
@@ -676,7 +680,6 @@ pre .comment {
   background: #eceff4;
   color: var(--ink);
   font-size: 0.9em;
-  overflow-wrap: anywhere;
 }
 .compare {
   width: 100%;
