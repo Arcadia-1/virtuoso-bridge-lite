@@ -1,6 +1,6 @@
 """Check an example's PDK layer and cell names against the target library.
 
-The layout examples are written with tsmcN28 names (M1, M2, ..., nch_ulvt_mac).
+The layout examples use generic layer and device names (M1, M2, ..., nmos_cell).
 Before drawing anything they verify that every layer/purpose they use exists
 in the target library's technology, and that any PDK master they place exists,
 so a different PDK fails with a clear message instead of an error buried in

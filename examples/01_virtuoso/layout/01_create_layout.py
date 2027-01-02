@@ -46,8 +46,8 @@ from virtuoso_bridge.virtuoso.layout.ops import (
 # ----------------------------------------------------------------------
 # PDK library that contains your device masters (e.g. nch, pch, cap, res...)
 # Verify this library exists in your Virtuoso library manager before running.
-PDK_LIB = "tsmcN28"
-PDK_CELLS = ("nch_ulvt_mac", "pch_ulvt_mac", "cfmom_2t")
+PDK_LIB = "my_pdk"
+PDK_CELLS = ("nmos_cell", "pmos_cell", "cap_cell")
 
 # Layer/purpose names for shapes — must be defined in your PDK techfile.
 # Common examples: M1/drawing, Metal1/drawing, poly/drawing, etc.
@@ -66,8 +66,8 @@ FONT = "roman"
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Create a demo layout with shapes and PDK instances.",
-        epilog="Example for tsmc18: --pdk-lib tsmc18 --pdk-cells nmos2v,pmos2v "
-               "--layer-map M1=METAL1,M2=METAL2",
+        epilog="Example for gpdk045: --pdk-lib gpdk045 --pdk-cells nmos1v,pmos1v "
+               "--layer-map M1=Metal1,M2=Metal2",
     )
     parser.add_argument("lib", help="existing library where the layout cell is created")
     parser.add_argument("--pdk-lib", default=PDK_LIB, help="library of the device masters")

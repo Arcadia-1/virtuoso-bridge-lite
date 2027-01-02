@@ -207,7 +207,7 @@ from virtuoso_bridge.virtuoso.layout import (
 with client.layout.create(lib, cell) as lay:
     lay.add(rect("M1", "drawing", 0, 0, 1, 0.5))
     lay.add(path("M2", "drawing", [(0, 0), (1, 0)], 0.1))
-    lay.add(inst("tsmcN28", "nch_ulvt_mac", "layout", "M0", 0, 0, "R0"))
+    lay.add(inst("my_pdk", "nmos_cell", "layout", "M0", 0, 0, "R0"))
     lay.add(via("M1_M2", 0.5, 0.25))
     # dbSave happens automatically on exit
 ```

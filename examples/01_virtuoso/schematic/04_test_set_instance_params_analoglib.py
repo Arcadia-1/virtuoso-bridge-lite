@@ -23,10 +23,6 @@ from virtuoso_bridge.virtuoso.schematic.ops import (
 )
 from virtuoso_bridge.virtuoso.schematic.params import set_instance_params
 
-# Local test environment record
-TEST_CONDA_ENV = "vector"
-TEST_PDK = "tsmcN65"
-
 
 EXPECTED_PARAMS: dict[str, dict[str, str]] = {
     "I0": {"idc": "100u"},
@@ -94,7 +90,6 @@ def main() -> int:
 
     client = VirtuosoClient.from_env()
 
-    print(f"Recorded env: conda={TEST_CONDA_ENV}, PDK={TEST_PDK}")
     print(f"[1/4] Creating schematic: {lib}/{cell}/schematic")
     _create_schematic(client, lib, cell)
 

@@ -38,8 +38,8 @@ from virtuoso_bridge.virtuoso.layout.ops import (
 # ----------------------------------------------------------------------
 # The cell to array — must exist in Virtuoso as a layout cellview.
 # A good candidate is the cell created by 01_create_layout.py.
-MOSAIC_LIB  = "tsmcN28"
-MOSAIC_CELL = "nch_ulvt_mac"
+MOSAIC_LIB  = "my_pdk"
+MOSAIC_CELL = "nmos_cell"
 
 # Mosaic parameters
 ROWS       = 2
