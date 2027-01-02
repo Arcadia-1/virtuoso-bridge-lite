@@ -83,10 +83,10 @@ def _bit_values(data: dict[str, list[float]], bit: int) -> list[float]:
 
 def _write_sine_plot(out_path: Path, title: str, data: dict[str, list[float]]) -> tuple[int, int] | None:
     import matplotlib
-    import matplotlib.pyplot as plt
-    import numpy as np
 
     matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
 
     time_values = data.get("time", [])
     vin_values = data.get("vin", [])
@@ -128,10 +128,10 @@ def _write_sine_plot(out_path: Path, title: str, data: dict[str, list[float]]) -
 
 def _write_ramp_plot(out_path: Path, title: str, data: dict[str, list[float]]) -> tuple[int, int] | None:
     import matplotlib
-    import matplotlib.pyplot as plt
-    import numpy as np
 
     matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
 
     time_values = data.get("time", [])
     vin_values = data.get("vin", [])

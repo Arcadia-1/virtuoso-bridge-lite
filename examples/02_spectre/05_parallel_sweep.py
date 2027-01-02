@@ -29,9 +29,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import matplotlib
-import matplotlib.pyplot as plt
 
 matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 from _result_io import use_pdk_models
 from virtuoso_bridge.models import SimulationResult
