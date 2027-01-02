@@ -188,9 +188,13 @@ html[data-lang="zh"] h1 {
   font-weight: 600;
   white-space: nowrap;
 }
-.nav-guide:hover {
+a.nav-guide:hover {
   background: #f5f6f7;
   color: var(--chrome-ink);
+}
+.nav-guide[aria-current="page"] {
+  color: var(--chrome-ink);
+  cursor: default;
 }
 .site-link {
   display: inline-flex;
@@ -361,6 +365,10 @@ html[data-lang="zh"] h1 {
 }
 .footer-links a:hover {
   color: var(--chrome-ink);
+}
+.footer-current {
+  color: var(--chrome-ink);
+  cursor: default;
 }
 .footer-analytics {
   font: 11px/1.5 var(--mono);

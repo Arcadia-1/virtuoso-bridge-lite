@@ -3,38 +3,47 @@ import { describe, expect, it } from "vitest";
 
 const read = (path: string) =>
   readFileSync(new URL(`../docs/${path}`, import.meta.url), "utf8");
-const pages = ["index.html", "privacy/index.html", "guide/index.html"].map(
-  read,
-);
+const pageSpecs = [
+  { file: "index.html", route: "/" },
+  { file: "privacy/index.html", route: "/privacy/" },
+  { file: "guide/index.html", route: "/guide/" },
+] as const;
+const pages = pageSpecs.map(({ file }) => read(file));
 
 describe("shared light website chrome", () => {
-  it("keeps shared document navigation and the same footer on every public page", () => {
-    for (const expression of [
-      /<header class="site-header">[\s\S]*?<\/header>/,
-      /<footer class="site-footer">[\s\S]*?<\/footer>/,
-    ]) {
-      const sharedPages = expression.source.includes("header") ? pages.slice(1) : pages;
-      const sections = sharedPages.map((html) => html.match(expression)?.[0]);
-      expect(sections[0]).toBeTruthy();
-      expect(new Set(sections).size).toBe(1);
+  it("keeps shared chrome and avoids self-links on the active page", () => {
+    for (const { file, route } of pageSpecs) {
+      const html = read(file);
+      expect(html).toMatch(/<header class="site-header">[\s\S]*?<\/header>/);
+      expect(html).toMatch(/<footer class="site-footer">[\s\S]*?<\/footer>/);
+      // Never link to the page the user is already on.
+      const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+      expect(hrefs).not.toContain(route);
+      expect(html).toContain('aria-current="page"');
     }
+    // Pages that are not Privacy share the exact same footer markup.
+    const footers = [pages[0], pages[2]].map(
+      (html) => html.match(/<footer class="site-footer">[\s\S]*?<\/footer>/)?.[0],
+    );
+    expect(footers[0]).toBeTruthy();
+    expect(footers[0]).toBe(footers[1]);
   });
 
   it("retains full product names, personal links, and independent analytics", () => {
-    for (const page of pages) {
-      for (const target of [
+    for (const { file, route } of pageSpecs) {
+      const page = read(file);
+      const expectedTargets = [
         "https://analog-canvas.tokenzhang.com/",
-
-
         "https://www.tokenzhang.com/",
-        'href="/guide/" data-internal',
-        'href="/privacy/"',
         'href="/analytics/"',
         "Analog Canvas",
-
         "data-visitors",
         "data-views",
-      ])
+      ];
+      if (route !== "/") expectedTargets.push('href="/"');
+      if (route !== "/guide/") expectedTargets.push('href="/guide/" data-internal');
+      if (route !== "/privacy/") expectedTargets.push('href="/privacy/"');
+      for (const target of expectedTargets)
         expect(page).toContain(target);
       expect(page).not.toContain("related-nav");
       expect(page).not.toContain("footer-brand");
