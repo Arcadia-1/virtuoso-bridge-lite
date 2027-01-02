@@ -5,7 +5,7 @@ Usage:
 
     with client.layout.create(LIB, CELL) as lay:
         lay.add(layout_create_rect("M1", "drawing", 0, 0, 1, 0.5))
-        lay.add(layout_create_param_inst("tsmcN28", "nch_ulvt_mac", "layout", "M0", 0, 0, "R0"))
+        lay.add(layout_create_param_inst("my_pdk_lib", "nmos_cell", "layout", "M0", 0, 0, "R0"))
         lay.add(layout_create_via_by_name("M1_M2", 0.5, 0.25))
         # dbSave on exit
 """

@@ -2196,7 +2196,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_init = subparsers.add_parser("init", help="Create a starter .env")
     sp_init.add_argument(
         "remote", nargs="?", default=None,
-        help="Remote target as [user@]host (e.g. designer1@thu-wei). "
+        help="Remote target as [user@]host (e.g. designer1@eda-host). "
              "Port hash uses the remote username when given.",
     )
     sp_init.add_argument(

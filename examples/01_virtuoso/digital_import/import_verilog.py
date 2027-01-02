@@ -89,9 +89,9 @@ def main() -> int:
         help="OA library to write schematic+symbol+functional into",
     )
     parser.add_argument(
-        "--ref-libs", default="tcbn28hpcplusbwp12t30p140",
+        "--ref-libs", required=True,
         help="Comma-separated reference libraries supplying leaf-cell symbols "
-             "(default: tcbn28hpcplusbwp12t30p140)",
+             "(e.g. my_stdcell_lib or sky130_fd_sc_hd)",
     )
     parser.add_argument(
         "--schematic-view", default="schematic",

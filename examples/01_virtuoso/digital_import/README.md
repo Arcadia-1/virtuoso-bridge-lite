@@ -35,9 +35,9 @@ Windows; Linux and macOS users have nothing to worry about.
    ``DEFINE`` line for every library these scripts touch, e.g.:
 
    ```
-   DEFINE DIG_OUTPUT                  /home/you/work/DIG_OUTPUT
-   DEFINE tsmcN28                     /home/process/.../tsmcN28        ← tech library
-   DEFINE tcbn28hpcplusbwp12t30p140   /home/process/.../bwp12t30p140   ← std-cell ref library
+   DEFINE DIG_OUTPUT          /home/you/work/DIG_OUTPUT
+   DEFINE my_tech_lib         /path/to/pdk/my_tech_lib        ← tech library
+   DEFINE my_stdcell_lib      /path/to/pdk/my_stdcell_lib     ← std-cell ref library
    ```
 
    Both ``strmin`` and ``ihdl`` create cellview directories on disk
@@ -51,8 +51,8 @@ Wraps Cadence's standalone ``strmin`` tool.
 ```
 python import_gds.py /path/to/foo.route_tapeout.gds \
        --target-lib DIG_OUTPUT \
-       --tech-lib   tsmcN28 \
-       --ref-libs   /path/to/ref_libs_dir
+       --tech-lib   my_tech_lib \
+       --ref-libs   /path/to/ref_libs_file
 ```
 
 **Don't use `--use-cds-lib` (`-refLibList XST_CDS_LIB`)** even though
@@ -84,8 +84,8 @@ to audit when something binds to the wrong cell.  Lab convention is a
 2-line file at ``<workdir>/ref``, e.g.:
 
 ```
-tcbn28hpcplusbwp12t30p140
-ts1n28hpcpsvtb4096x64m8s
+my_stdcell_lib
+my_sram_macro_lib
 ```
 
 After completion the script prints ``instances=N shapes=M bbox=...`` for
@@ -124,7 +124,7 @@ R180), and drops a label centered on each rail at the layout's middle x.
 python add_power_labels.py --target-lib DIG_OUTPUT --cell LFSR_32BIT
 ```
 
-Defaults assume a typical TSMC-style PDK (``--power-pin VDD --ground-pin
+Defaults assume a standard VDD/VSS PDK (``--power-pin VDD --ground-pin
 VSS --layer M1 --purpose pin --font roman --height 1.0``).  Override via
 flags for other PDKs:
 
@@ -180,7 +180,7 @@ behavioural modules an additional ``functional`` view is created.
 ```
 python import_verilog.py /path/to/foo_import.v \
        --target-lib DIG_OUTPUT \
-       --ref-libs   tcbn28hpcplusbwp12t30p140
+       --ref-libs   my_stdcell_lib
 ```
 
 The script writes a temporary ``ihdl_parameter`` file under ``/tmp`` (via
@@ -192,19 +192,18 @@ If ``import_verilog.py`` ever fails, look at
 ``<virtuoso_workdir>/verilogIn.batch.log`` — that's where ``ihdl``
 writes detailed diagnostics.
 
-## Porting to a non-TSMC-N28 PDK
+## Porting across PDKs
 
-Three CLI flags are PDK-sensitive — defaults below were chosen for the
-TSMC N28 12-track family this repo grew up with.  When you switch to a
-different PDK or different cell library, override them on the command
-line (none of the scripts hard-code paths or library names).
+Four CLI flags are PDK-sensitive — pass your PDK's values explicitly on
+the command line (none of the scripts hard-code site paths or proprietary
+library names):
 
-| Flag | Where | Default | Override when... |
+| Flag | Where | Default / Env | Override when... |
 |---|---|---|---|
-| `--tech-lib` | `import_gds.py` | `tsmcN28` | The OA tech library that supplies your design rules / layer table is named differently in your `cds.lib` |
-| `--ref-libs` | `import_verilog.py` | `tcbn28hpcplusbwp12t30p140` | You're targeting a different std-cell library (e.g. `sky130_fd_sc_hd`) |
+| `--tech-lib` | `import_gds.py` | required (`$VB_TECH_LIB` in wrapper) | The OA tech library that supplies your design rules / layer table in `cds.lib` |
+| `--ref-libs` | `import_verilog.py` | required (`$VB_STDCELL_LIB` in wrapper) | Target standard-cell library (e.g. `sky130_fd_sc_hd`) |
 | `--power-pin`, `--ground-pin` | `add_power_labels.py` | `VDD`, `VSS` | Open-source PDKs often use `VPWR`/`VGND` instead |
-| `--height` | `add_power_labels.py` | `1.0` µm | Std-cell row height differs.  28 nm 12T row = 1.2 µm so 1 µm fits.  For 7 nm 5T cells (row ≈ 0.5 µm) drop to 0.3–0.4 |
+| `--height` | `add_power_labels.py` | `1.0` µm | Std-cell row height differs (e.g. drop to `0.3`–`0.4` for compact-track rows) |
 
 Examples for sky130:
 

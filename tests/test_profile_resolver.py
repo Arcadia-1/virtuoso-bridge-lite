@@ -216,7 +216,7 @@ def test_virtuoso_client_from_env_accepts_role_only_hosts_without_tunnel(
 
 def test_virtuoso_client_from_env_rejects_cross_user_daemon(monkeypatch, tmp_path) -> None:
     _isolate_profile_env(monkeypatch, tmp_path)
-    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "thu-wei")
+    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "eda-host")
     monkeypatch.setenv("VB_REMOTE_USER_t28_io", "designer")
     monkeypatch.delenv("VB_ALLOW_CROSS_USER_DAEMON", raising=False)
     monkeypatch.setattr("virtuoso_bridge.virtuoso.basic.bridge.load_vb_env", lambda: None)
@@ -247,7 +247,7 @@ def test_virtuoso_client_from_env_rejects_cross_user_daemon(monkeypatch, tmp_pat
 
 def test_virtuoso_client_from_env_allows_cross_user_override(monkeypatch, tmp_path) -> None:
     _isolate_profile_env(monkeypatch, tmp_path)
-    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "thu-wei")
+    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "eda-host")
     monkeypatch.setenv("VB_REMOTE_USER_t28_io", "designer")
     monkeypatch.setenv("VB_ALLOW_CROSS_USER_DAEMON", "1")
     monkeypatch.setattr("virtuoso_bridge.virtuoso.basic.bridge.load_vb_env", lambda: None)
@@ -276,7 +276,7 @@ def test_spectre_simulator_direct_constructor_uses_resolved_profile(monkeypatch,
     _isolate_profile_env(monkeypatch, tmp_path)
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
     bind_venv_profile("t28_io")
-    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "thu-wei")
+    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "eda-host")
     monkeypatch.setenv("VB_REMOTE_USER_t28_io", "designer")
     monkeypatch.setenv("VB_SSH_BACKEND_t28_io", "paramiko")
     monkeypatch.setenv("VB_SSH_MAX_SESSIONS_t28_io", "255")
@@ -298,7 +298,7 @@ def test_spectre_simulator_direct_constructor_uses_resolved_profile(monkeypatch,
     sim._get_ssh_runner()
 
     assert sim._profile == "t28_io"
-    assert sim._remote_host == "thu-wei"
+    assert sim._remote_host == "eda-host"
     assert sim._remote_user == "designer"
     assert captured["backend"] == "paramiko"
     assert captured["max_sessions"] == 255
@@ -365,7 +365,7 @@ def test_cli_status_uses_venv_binding(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
     bind_venv_profile("t28_io")
     monkeypatch.setattr(cli, "_load_cli_env", lambda: None)
-    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "thu-wei")
+    monkeypatch.setenv("VB_REMOTE_HOST_t28_io", "eda-host")
     monkeypatch.setenv("VB_REMOTE_USER_t28_io", "designer")
 
     class _FakeSSHClient:

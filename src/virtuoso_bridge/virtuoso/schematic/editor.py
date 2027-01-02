@@ -4,7 +4,7 @@ Usage:
     from virtuoso_bridge.virtuoso.schematic.ops import *
 
     with client.schematic.create(LIB, CELL) as sch:
-        sch.add(schematic_create_inst_by_master_name("tsmcN28", "nch_ulvt_mac", "symbol", "M0", 0, 0, "R0"))
+        sch.add(schematic_create_inst_by_master_name("my_pdk_lib", "nmos_cell", "symbol", "M0", 0, 0, "R0"))
         sch.add(schematic_label_instance_term("M0", "D", "OUT"))
         sch.add(schematic_create_pin("IN", -1.0, 0.75, "R0", direction="input"))
         # schCheck + dbSave on exit
