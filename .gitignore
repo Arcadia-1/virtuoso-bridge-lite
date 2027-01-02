@@ -19,5 +19,6 @@ reference/
 .vscode/
 .DS_Store
 .claude/
+.ferrosim-local/
 spectre.out
 WORK

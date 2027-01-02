@@ -567,7 +567,7 @@ def test_configure_unknown_with_save_and_mismatch_does_not_claim_visible(monkeyp
         {"request_sent": False, "request_handle": {"id": "req-1"}},
     ],
 )
-def test_transport_outcome_unknown_returns_false_for_not_started(monkeypatch, metadata) -> None:
+def test_monte_carlo_transport_outcome_unknown_returns_false_for_not_started(monkeypatch, metadata) -> None:
     res = _result(ok=False, errors=["Shared CIW request not sent: blocked"], metadata=metadata)
     assert transport_outcome_unknown(res) is False
 

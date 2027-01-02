@@ -16,6 +16,8 @@ on:
       - "website/**"
       - "stats/**"
       - "assets/**"
+      - "docs/**"
+      - "*.md"
       - "CITATION.cff"
       - ".github/workflows/deploy-site.yml"
 
