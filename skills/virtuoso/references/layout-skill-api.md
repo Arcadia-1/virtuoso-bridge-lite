@@ -18,9 +18,9 @@ with client.layout.modify(lib, cell) as lay:
     lay.add(path("M2", "drawing", [(0, 0), (1, 0)], 0.1))
     lay.add(label("M1", "pin", 0.5, 0.25, "VDD", "centerCenter", "R0", "roman", 0.1))
     lay.add(polygon("M3", "drawing", [(0, 0), (1, 0), (1, 1), (0.5, 1.5)]))
-    lay.add(inst("tsmcN28", "nch_ulvt_mac", "layout", "M0", 0, 0, "R0"))
+    lay.add(inst("my_pdk", "nmos_cell", "layout", "M0", 0, 0, "R0"))
     lay.add(via("M1_M2", 0.5, 0.25))
-    lay.add(mosaic("tsmcN28", "nch_ulvt_mac", rows=2, cols=4,
+    lay.add(mosaic("my_pdk", "nmos_cell", rows=2, cols=4,
                    row_pitch=0.5, col_pitch=1.0))
 ```
 

@@ -83,7 +83,7 @@ def ellipse_pts(
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Draw a flower in a new layout cell 'flower'.",
-        epilog="Example for tsmc18: --layer-map M1=METAL1,M2=METAL2,M3=METAL3,M4=METAL4,M5=METAL5",
+        epilog="Example for Metal-named PDKs: --layer-map M1=Metal1,M2=Metal2,M3=Metal3,M4=Metal4,M5=Metal5",
     )
     parser.add_argument("lib", help="existing library where the cell 'flower' is created")
     add_layer_map_argument(parser)

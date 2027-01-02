@@ -43,7 +43,7 @@ Example::
                               --inout in out
 
 PDK independence:
-  Nothing in this script is TSMC- or N28-specific.  The placeholder
+  Nothing in this script is PDK-specific.  The placeholder
   schematic uses no analogLib masters at all — just floating pins —
   so it works on any tech library Virtuoso supports.
 
