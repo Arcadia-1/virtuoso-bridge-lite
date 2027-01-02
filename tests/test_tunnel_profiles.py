@@ -63,7 +63,7 @@ def test_remote_setup_path_and_port_are_profile_scoped(monkeypatch) -> None:
     monkeypatch.setenv("VB_CLIENT_ID", "90590")
     fake = _FakeRunner()
     client = SSHClient(
-        remote_host="thu-wei",
+        remote_host="eda-host",
         remote_user="designer",
         port=65263,
         profile="t28_digital",
@@ -200,7 +200,7 @@ class _ScriptedRunner:
 
 def _make_remote_client(port: int) -> SSHClient:
     client = SSHClient(
-        remote_host="thu-wei",
+        remote_host="eda-host",
         remote_user="designer",
         port=port,
         profile="t28_digital",
@@ -328,7 +328,7 @@ class _TunnelRunner:
 
 def test_ensure_tunnel_skips_unknown_local_listener(monkeypatch) -> None:
     client = SSHClient(
-        remote_host="thu-wei",
+        remote_host="eda-host",
         remote_user="designer",
         port=65061,
         local_port=65061,
@@ -358,7 +358,7 @@ def test_ensure_tunnel_skips_unknown_local_listener(monkeypatch) -> None:
 @pytest.mark.parametrize("saved_port", [65062, 65085, None, ""])
 def test_ensure_tunnel_reuses_only_matching_managed_listener(monkeypatch, saved_port) -> None:
     client = SSHClient(
-        remote_host="thu-wei",
+        remote_host="eda-host",
         remote_user="designer",
         port=65062,
         local_port=65061,
@@ -373,7 +373,7 @@ def test_ensure_tunnel_reuses_only_matching_managed_listener(monkeypatch, saved_
             "mode": "remote",
             "port": 65061,
             "remote_port": saved_port,
-            "daemon_host": "thu-wei",
+            "daemon_host": "eda-host",
             "tunnel_pid": 9876,
         },
     )
@@ -399,7 +399,7 @@ def test_ensure_tunnel_reuses_only_matching_managed_listener(monkeypatch, saved_
 @pytest.mark.parametrize("discover", [False, True])
 def test_legacy_tunnel_is_not_reused_even_with_fixed_port(monkeypatch, discover) -> None:
     client = SSHClient(
-        remote_host="thu-wei",
+        remote_host="eda-host",
         remote_user="designer",
         port=65062,
         local_port=65061,
@@ -414,7 +414,7 @@ def test_legacy_tunnel_is_not_reused_even_with_fixed_port(monkeypatch, discover)
         lambda profile=None, **_: {
             "mode": "remote",
             "port": 65061,
-            "daemon_host": "thu-wei",
+            "daemon_host": "eda-host",
             "tunnel_pid": 9876,
         },
     )
@@ -498,7 +498,7 @@ def test_save_state_records_remote_daemon_port(monkeypatch, tmp_path) -> None:
         lambda profile=None: tmp_path / "legacy.json",
     )
     client = SSHClient(
-        remote_host="thu-wei",
+        remote_host="eda-host",
         remote_user="designer",
         port=65062,
         local_port=65061,
@@ -537,13 +537,13 @@ def test_start_hint_uses_distinct_local_and_remote_ports(monkeypatch, capsys) ->
     monkeypatch.setattr(
         cli,
         "remote_host_roles_from_os",
-        lambda profile, load=False: SimpleNamespace(daemon_host="thu-wei"),
+        lambda profile, load=False: SimpleNamespace(daemon_host="eda-host"),
     )
     monkeypatch.setattr(
         cli,
         "remote_ssh_env_from_os",
         lambda profile: SimpleNamespace(
-            remote_host="thu-wei",
+            remote_host="eda-host",
             remote_user="designer",
             jump_host=None,
             jump_user=None,

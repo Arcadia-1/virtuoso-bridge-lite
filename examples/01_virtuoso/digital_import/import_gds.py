@@ -50,15 +50,15 @@ def main() -> int:
         help="OA library to write into (must already be DEFINEd in cds.lib)",
     )
     parser.add_argument(
-        "--tech-lib", default="tsmcN28",
-        help="OA library that supplies the tech file (default: tsmcN28)",
+        "--tech-lib", required=True,
+        help="OA library that supplies the tech file (e.g. my_tech_lib or sky130A)",
     )
     refgrp = parser.add_mutually_exclusive_group()
     refgrp.add_argument(
         "--ref-libs", default=None,
         help="(recommended) File path passed to strmin -refLibList — a "
              "plain text file with one referenced lib name per line "
-             "(e.g. tcbn28hpcplus..., tphn28hpcpgv18...).  Mutually "
+             "(e.g. std-cell, IO, and SRAM libraries).  Mutually "
              "exclusive with --use-cds-lib.",
     )
     refgrp.add_argument(

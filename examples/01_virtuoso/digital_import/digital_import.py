@@ -2,31 +2,28 @@
 """digital_import — one-shot Virtuoso import of a PnR digital block.
 
 Composes the 4-step pipeline (strmin → ihdl → PG labels → restyle) that
-was previously manual.  Lab-specific defaults are hardcoded so the daily
-invocation is short:
+was previously manual:
 
-  python digital_import.py --top FIFO_4096x24b --target-lib DIG_OUTPUT_TEST3 \\
-         --sram-cell TS1N28HPCPSVTB4096X24M8S
+  python digital_import.py --top FIFO_4096x24b --target-lib DIG_OUTPUT \\
+         --tech-lib my_tech_lib --stdcell-lib my_stdcell_lib \\
+         --sram-cell MY_SRAM_MACRO
 
 What it does automatically:
-  • Auto-detects the SRAM cell name from the Verilog netlist (grep for
-    TS1N28*); only one unique cell allowed.  Pass --sram-cell to override
-    or to handle multi-bank designs.
-  • Pre-imports the SRAM into the `sram` lib (if cell isn't already there)
-  • Derives GDS/Verilog paths from <top> (under /home/zhangz/.../DIG_SYN_AI/)
-  • Derives SRAM GDS path from <sram_cell>
+  • Optionally auto-detects an SRAM cell name from the Verilog netlist using
+    ``VB_SRAM_CELL_REGEX`` (pass ``--sram-cell`` to specify explicitly).
+  • Pre-imports the SRAM into the ``sram`` lib (if cell isn't already there)
+  • Derives GDS/Verilog paths from ``<top>`` under ``VB_DIG_SYN_ROOT``
+  • Derives SRAM GDS path from ``<sram_cell>`` under ``VB_SRAM_ROOT``
   • Uses ihdl power/ground nets VDDD/VSSS (no collision with RTL port names)
-  • Uses tech-lib tsmcN28 and stdcell ref tcbn28hpcplusbwp12t30p140
-  • Skips SRAM pre-import if the cell already exists in `sram` lib
+  • Skips SRAM pre-import if the cell already exists in ``sram`` lib
 
-Lab paths default to thu-wei's standard locations.  Override per-user
-via env vars without editing this file:
+Configure site paths and library names via environment variables or CLI flags:
 
-  VB_DIG_SYN_ROOT  - directory containing <top>/apr/PNR_SIGNOFF/RESULTS/...
-  VB_SRAM_ROOT     - directory containing <sram_cell>_180a/GDSII/...
-
-PDK lib names (TECH_LIB, STDCELL_LIB) and ihdl power/ground net names
-are stable across users — edit them in place if your PDK differs.
+  VB_TECH_LIB        - OA tech library supplying design rules / layer table
+  VB_STDCELL_LIB     - standard-cell reference library
+  VB_DIG_SYN_ROOT    - directory containing <top>/apr/PNR_SIGNOFF/RESULTS/...
+  VB_SRAM_ROOT       - directory containing <sram_cell>/GDSII/...
+  VB_SRAM_CELL_REGEX - optional regex for auto-detecting SRAM macro names in Verilog
 """
 
 import argparse
@@ -39,29 +36,27 @@ import tempfile
 import time
 from pathlib import Path
 
-# Git-Bash on Windows rewrites POSIX paths like /home/zhangz/... that we
+# Git-Bash on Windows rewrites POSIX paths like /home/user/... that we
 # pass to remote tools, turning them into "C:/Program Files/Git/home/...".
 # Disable that translation for any child process this script spawns.
 os.environ.setdefault("MSYS_NO_PATHCONV", "1")
 
 from virtuoso_bridge.virtuoso.ops import q as _q
 
-SRAM_CELL_REGEX = re.compile(r"\bTS1N28[A-Z0-9]+\b")
+SRAM_CELL_PATTERN = os.environ.get("VB_SRAM_CELL_REGEX", "").strip()
+SRAM_CELL_REGEX = re.compile(SRAM_CELL_PATTERN) if SRAM_CELL_PATTERN else None
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TMP_DIR = Path(tempfile.gettempdir())
 
-# Lab-fixed defaults — override the two ROOTs via env vars so different
-# users / lab setups don't have to fork this file.  The PDK lib names
-# (TECH_LIB, STDCELL_LIB) and ihdl net names (POWER_NET, GROUND_NET) are
-# stable across users — edit in place if your PDK differs.
-TECH_LIB     = "tsmcN28"
-STDCELL_LIB  = "tcbn28hpcplusbwp12t30p140"
-SRAM_LIB     = "sram"
+# Site defaults — configure via env vars or CLI flags for your PDK/workspace.
+TECH_LIB     = os.environ.get("VB_TECH_LIB", "my_tech_lib")
+STDCELL_LIB  = os.environ.get("VB_STDCELL_LIB", "my_stdcell_lib")
+SRAM_LIB     = os.environ.get("VB_SRAM_LIB", "sram")
 POWER_NET    = "VDDD"   # ihdl iron rule: must NOT collide with RTL VDD/VSS
 GROUND_NET   = "VSSS"
-DIG_SYN_ROOT = os.environ.get("VB_DIG_SYN_ROOT", "/home/zhangz/TSMC28N/DIG_SYN_AI")
-SRAM_ROOT    = os.environ.get("VB_SRAM_ROOT",    "/home/zhangz/TSMC28N/SRAM/tsn28hpcpd127spsram_20120200_180a")
+DIG_SYN_ROOT = os.environ.get("VB_DIG_SYN_ROOT", "/path/to/dig_syn")
+SRAM_ROOT    = os.environ.get("VB_SRAM_ROOT",    "/path/to/sram_macros")
 
 
 def run(name: str, argv: list[str]) -> None:
@@ -81,21 +76,23 @@ def sram_exists(client, lib: str, cell: str) -> bool:
 
 
 def detect_sram_cells(client, verilog_path: str) -> list[str]:
-    """Return the unique sorted list of TS1N28* cell names referenced by
-    *verilog_path*.
+    """Return the unique sorted list of SRAM macro names matching
+    ``VB_SRAM_CELL_REGEX`` in *verilog_path*.
 
     Reads the file locally when the path exists on the caller's filesystem
     (handles user-supplied --verilog pointing at a Windows path); otherwise
     greps the file on the remote Virtuoso host via SKILL ``system()`` and
     reads the grep output back through SKILL ``infile``.
     """
+    if SRAM_CELL_REGEX is None:
+        return []
     p = Path(verilog_path)
     if p.exists():
         return sorted(set(SRAM_CELL_REGEX.findall(p.read_text(errors="replace"))))
 
     remote_tmp = f"/tmp/vb_sram_detect_{os.getpid()}.out"
     cmd = (
-        f"grep -hoE 'TS1N28[A-Z0-9]+' {shlex.quote(verilog_path)} "
+        f"grep -hoE {shlex.quote(SRAM_CELL_PATTERN)} {shlex.quote(verilog_path)} "
         f"| sort -u > {shlex.quote(remote_tmp)}"
     )
     client.execute_skill(f"system({_q(cmd)})")
@@ -117,7 +114,7 @@ def detect_sram_cells(client, verilog_path: str) -> list[str]:
     return sorted({
         line.strip()
         for line in body.splitlines()
-        if line.strip().startswith("TS1N28")
+        if line.strip() and SRAM_CELL_REGEX.fullmatch(line.strip())
     })
 
 
@@ -127,13 +124,15 @@ def main() -> int:
     ap.add_argument("--top", required=True,
                     help="Top cell name (e.g. FIFO_4096x24b).  Drives path auto-detect.")
     ap.add_argument("--target-lib", required=True,
-                    help="Target Virtuoso lib for the design (e.g. DIG_OUTPUT_TEST3)")
+                    help="Target Virtuoso lib for the design (e.g. DIG_OUTPUT)")
+    ap.add_argument("--tech-lib", default=TECH_LIB,
+                    help=f"OA tech library name (default: $VB_TECH_LIB or {TECH_LIB})")
+    ap.add_argument("--stdcell-lib", default=STDCELL_LIB,
+                    help=f"Standard-cell reference library (default: $VB_STDCELL_LIB or {STDCELL_LIB})")
     ap.add_argument("--sram-cell", default=None,
-                    help="SRAM cell name (e.g. TS1N28HPCPSVTB4096X24M8S).  When "
-                         "omitted, the Verilog is scanned for TS1N28* references; "
-                         "unique match is used automatically, multi-bank designs "
-                         "must pass this flag explicitly, and plain-digital "
-                         "designs (no TS1N28* in the Verilog) skip SRAM steps.")
+                    help="SRAM macro cell name (e.g. MY_SRAM_MACRO).  When omitted, "
+                         "Verilog is scanned using VB_SRAM_CELL_REGEX if set; otherwise "
+                         "SRAM pre-import is skipped.")
     ap.add_argument("--gds", default=None,
                     help="Override design GDS path (default: PNR_SIGNOFF/RESULTS/<top>.route_tapeout.gds)")
     ap.add_argument("--verilog", default=None,
@@ -176,10 +175,10 @@ def main() -> int:
                 f"pass --sram-cell <name> to pick one."
             )
         else:
-            print("[digital-import] no TS1N28* in Verilog — plain-digital flow")
+            print("[digital-import] no SRAM cell matched — plain-digital flow")
 
     # ref-libs: file format (one per line) for strmin, comma-separated for ihdl.
-    ref_libs = [STDCELL_LIB]
+    ref_libs = [args.stdcell_lib]
     if args.sram_cell:
         ref_libs.append(SRAM_LIB)
     ihdl_ref_libs = ",".join(ref_libs)
@@ -195,18 +194,18 @@ def main() -> int:
             print(f"[digital-import] SRAM {args.sram_cell} already in {SRAM_LIB}, skipping pre-import")
         else:
             stem = args.sram_cell.lower()
-            sram_gds = f"{SRAM_ROOT}/{stem}_180a/GDSII/{stem}_180a.gds"
+            sram_gds = f"{SRAM_ROOT}/{stem}/GDSII/{stem}.gds"
             empty_ref = TMP_DIR / "_digital_import_empty_ref.txt"
             empty_ref.write_text("")
             run("strmin SRAM macro", [
                 "import_gds.py", sram_gds,
-                "--target-lib", SRAM_LIB, "--tech-lib", TECH_LIB,
+                "--target-lib", SRAM_LIB, "--tech-lib", args.tech_lib,
                 "--ref-libs", str(empty_ref), "--cell", args.sram_cell,
             ])
 
     run("strmin design GDS", [
         "import_gds.py", args.gds,
-        "--target-lib", args.target_lib, "--tech-lib", TECH_LIB,
+        "--target-lib", args.target_lib, "--tech-lib", args.tech_lib,
         "--ref-libs", str(strmin_ref_file),
     ])
 
@@ -218,6 +217,7 @@ def main() -> int:
 
     run("add power labels", [
         "add_power_labels.py", "--target-lib", args.target_lib, "--cell", args.top,
+        "--fallback-lib", args.stdcell_lib,
     ])
 
     run("restyle labels", [

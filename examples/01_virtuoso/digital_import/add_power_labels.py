@@ -15,7 +15,7 @@ fills them in by:
    automatically), and dropping a label centered on each rail at the top
    cell's middle x.
 
-Defaults match a typical TSMC-style PDK (M1.pin / VDD / VSS).  Override
+Defaults match a standard VDD/VSS PDK (M1.pin / VDD / VSS).  Override
 via CLI flags for other PDKs (e.g. ``--power-pin VPWR --ground-pin VGND``).
 
 Prerequisites
@@ -121,10 +121,10 @@ def main() -> int:
     parser.add_argument("--purpose", default="pin",  help="Layer purpose (default: pin)")
     parser.add_argument("--font",    default="roman", help="Label font (default: roman)")
     parser.add_argument("--height",  default=1.0, type=float, help="Label height in micron (default: 1.0)")
-    parser.add_argument("--fallback-lib", default="tcbn28hpcplusbwp12t30p140",
-                        help="Library to fall back to when an instance's own master has no "
+    parser.add_argument("--fallback-lib", default="",
+                        help="Optional library to fall back to when an instance's own master has no "
                              "terminals (typical when strmin imported shapes without LEF). "
-                             "Empty string disables fallback. Default: tcbn28hpcplusbwp12t30p140")
+                             "Empty string disables fallback (default: disabled).")
     parser.add_argument("--label-x", default=0.0, type=float,
                         help="Force label X coordinate (in micron). 0.0 (default) = use layout's "
                              "horizontal midline, which falls INSIDE the SRAM for SRAM-left "

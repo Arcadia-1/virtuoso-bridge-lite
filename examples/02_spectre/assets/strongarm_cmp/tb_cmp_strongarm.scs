@@ -1,5 +1,5 @@
 // StrongArm Dynamic Comparator — SAR ADC Testbench
-// Process  : TSMC 28nm HPC+ (CRN28HPC+ULL)
+// Process  : 28nm-class CMOS PDK (set VB_PDK_SPECTRE_INCLUDE to your model file)
 // VDD      : 0.9 V   Vcm : 0.45 V (= VDD/2)   Vid : 1 mV
 // CLK rate : 1 GHz   Preset: conservative
 // Design targets:  Tcmp < 50 ps,  Input-referred noise < 400 µV rms
@@ -27,7 +27,8 @@
 simulator lang=spectre
 global 0
 parameters VDD=0.9 Vcm=0.45 Vid=1m f=1G
-include "/home/process/tsmc28n/PDK_mmWave/iPDK_CRN28HPC+ULL_v1.8_2p2a_20190531/models/spectre/toplevel.scs" section=TOP_TT
+// Set VB_PDK_SPECTRE_INCLUDE in .env to rewrite this include path automatically.
+include "/path/to/pdk/models/spectre/toplevel.scs" section=TOP_TT
 
 // ── Subcircuit ─────────────────────────────────────────────────────────────
 // Identical transistors to tb_cmp_pss_pnoise.scs (original Virtuoso export)

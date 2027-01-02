@@ -5,7 +5,8 @@
 // Design view name: schematic
 simulator lang=spectre
 global 0
-include "/home/process/tsmc28n/PDK_mmWave/iPDK_CRN28HPC+ULL_v1.8_2p2a_20190531/models/spectre/toplevel.scs" section=TOP_TT
+// Set VB_PDK_SPECTRE_INCLUDE in .env to rewrite this include path automatically.
+include "/path/to/pdk/models/spectre/toplevel.scs" section=TOP_TT
 
 // Library name: LLM_Layout_Design
 // Cell name: inv

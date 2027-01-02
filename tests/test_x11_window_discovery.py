@@ -291,7 +291,7 @@ def test_cli_bootstrap_uses_daemon_token_for_health_check(monkeypatch, capsys) -
 
     class _FakeBridge:
         port = 65061
-        daemon_host = "thu-wei"
+        daemon_host = "eda-host"
 
         def ensure_daemon_token(self):
             return token

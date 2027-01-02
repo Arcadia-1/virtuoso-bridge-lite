@@ -21,7 +21,7 @@ Usage::
     python examples/02_spectre/01_inverter_tran.py --mode lx
     python examples/02_spectre/01_inverter_tran.py --mode vx
 
-The netlist simulates a TSMC 28nm CMOS inverter driven by a 1 GHz pulse.
+The netlist simulates a 28nm-class CMOS inverter driven by a 1 GHz pulse.
 After a successful run it prints the first few time points and VOUT values.
 """
 
