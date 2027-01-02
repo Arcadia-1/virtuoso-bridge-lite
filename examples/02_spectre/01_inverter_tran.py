@@ -36,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 WORK_DIR = Path(__file__).resolve().parent / "output" / "spectre_inv"
 
 import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -47,8 +49,6 @@ from _result_io import (
     use_pdk_models,
 )
 from virtuoso_bridge.spectre.runner import SpectreSimulator, spectre_mode_args
-
-matplotlib.use("Agg")
 
 NETLIST = Path(__file__).resolve().parent / "assets" / "inv_tb" / "spectre_inv_tb.scs"
 RUN_NETLIST = WORK_DIR / "spectre_inv_tb_run.scs"
